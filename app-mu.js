@@ -26,8 +26,6 @@ const slider = $("intensity");
 const ival = $("ival");
 const counterEl = $("counter");
 const meterEl = $("meter");
-const stabLamp = $("stabLamp");
-const beatEls = [...document.querySelectorAll(".beat")];
 
 const SEC_PER_BEAT = 60 / BPM;
 const SEC_PER_BAR = SEC_PER_BEAT * BEATS_PER_BAR;
@@ -40,19 +38,30 @@ const barEls = [];
 CHART.forEach(([a, b, next], i) => {
   const bar = document.createElement("div");
   bar.className = "bar";
+  const cells = [1, 2, 3, 4].map((n) => `
+      <div class="beatCell${n % 2 === 0 ? " snare" : ""}" data-beat="${n - 1}">
+        <span class="num">${n}</span><span class="ura"></span>
+        ${n % 2 === 0 ? '<span class="snareTag">スネア</span>' : ""}
+        ${n === 4 ? '<span class="kuiZone">食い↪</span>' : ""}
+      </div>`).join("");
   bar.innerHTML = `
     <div class="barNo">${i + 1}小節目</div>
     <div class="chords">
       <div class="chord" data-half="0">${a}<small>1拍目</small></div>
       <div class="chord" data-half="1">${b}<small>3拍目</small></div>
     </div>
-    <div class="kuiTag">↪ 食い: 4拍目裏で ${next}</div>
+    <div class="timeline">${cells}<div class="playhead"></div></div>
+    <div class="kuiBanner">↪ 4拍目末尾で食って ${next} へ</div>
     <div class="barProgress"></div>`;
   chartEl.appendChild(bar);
   barEls.push({
     bar,
     chords: [...bar.querySelectorAll(".chord")],
-    kuiTag: bar.querySelector(".kuiTag"),
+    cells: [...bar.querySelectorAll(".beatCell")],
+    uras: [...bar.querySelectorAll(".ura")],
+    kuiZone: bar.querySelector(".kuiZone"),
+    kuiBanner: bar.querySelector(".kuiBanner"),
+    playhead: bar.querySelector(".playhead"),
     progress: bar.querySelector(".barProgress"),
   });
 });
@@ -63,14 +72,15 @@ function setStatus(text, kind = "") {
 }
 
 function clearHighlights() {
-  for (const { bar, chords, kuiTag, progress } of barEls) {
-    bar.classList.remove("now");
-    chords.forEach((c) => c.classList.remove("now", "kui"));
-    kuiTag.classList.remove("flash");
-    progress.style.width = "0%";
+  for (const e of barEls) {
+    e.bar.classList.remove("now");
+    e.chords.forEach((c) => c.classList.remove("now", "kui"));
+    e.cells.forEach((c) => c.classList.remove("on"));
+    e.uras.forEach((u) => u.classList.remove("stab"));
+    e.kuiZone.classList.remove("on");
+    e.kuiBanner.classList.remove("flash");
+    e.progress.style.width = "0%";
   }
-  beatEls.forEach((b) => b.classList.remove("on"));
-  stabLamp.classList.remove("flash");
 }
 
 // ---------- 状態 ----------
@@ -89,7 +99,6 @@ slider.addEventListener("input", () => {
   const v = Number(slider.value);
   ival.textContent = v.toFixed(2);
   if (player) player.setIntensity(v);
-  updateStabLamp(0, false);
 });
 
 function withTimeout(promise, ms, label) {
@@ -240,13 +249,7 @@ stopBtn.addEventListener("click", async () => {
 // ---------- 視覚表示 ----------
 const meterData = new Uint8Array(2048);
 
-function updateStabLamp(barPhase, flash) {
-  const armed = Number(slider.value) >= 0.5;
-  stabLamp.classList.toggle("armed", armed);
-  stabLamp.classList.toggle("flash", armed && flash);
-  stabLamp.textContent = armed ? "裏打ちスタブ ON" : "裏打ちスタブ OFF（強度0.5未満）";
-  return armed;
-}
+const stabArmed = () => Number(slider.value) >= 0.5;
 
 function draw() {
   if (!playing || (!player && !fallbackMode)) return;
@@ -293,27 +296,29 @@ function drawAt(pos, loops) {
     (kui ? ` <small>↪ 食い！次コード先取り中</small>` : "") +
     ` <small>ループ ${loops + 1}回目 / ${pos.toFixed(1)}秒</small>`;
 
-  barEls.forEach(({ bar, chords, kuiTag, progress }, i) => {
+  const armed = stabArmed();
+  barEls.forEach((e, i) => {
     const isNow = i === barIdx;
-    bar.classList.toggle("now", isNow);
-    progress.style.width = isNow ? `${barPhase * 100}%` : "0%";
-    kuiTag.classList.toggle("flash", isNow && kui);
-    chords.forEach((c, half) => {
+    e.bar.classList.toggle("now", isNow);
+    e.progress.style.width = isNow ? `${barPhase * 100}%` : "0%";
+    e.playhead.style.left = `${barPhase * 100}%`;
+    e.kuiBanner.classList.toggle("flash", isNow && kui);
+    if (isNow && kui) e.kuiBanner.textContent = `↪ ここで食ってる！ ${CHART[(barIdx + 1) % BAR_COUNT][0]} を先取り中`;
+    else e.kuiBanner.textContent = `↪ 4拍目末尾で食って ${CHART[i][2]} へ`;
+    e.kuiZone.classList.toggle("on", isNow && kui);
+    e.cells.forEach((cell, beat) => {
+      cell.classList.toggle("on", isNow && beat === beatIdx);
+      // 裏打ちスタブ: 各拍の裏半分（8分の裏）で紫に光る
+      const inUra = beatFloat - beatIdx >= 0.5;
+      e.uras[beat].classList.toggle("stab", isNow && armed && beat === beatIdx && inUra);
+    });
+    e.chords.forEach((c, half) => {
       const active = isNow && !kui && (half === 0 ? barPhase < 0.5 : barPhase >= 0.5);
       c.classList.toggle("now", active);
-      // 食い中は次小節の1拍目コードを黄で光らせる
       const kuiTarget = kui && i === (barIdx + 1) % BAR_COUNT && half === 0;
       c.classList.toggle("kui", kuiTarget);
     });
   });
-
-  beatEls.forEach((b, i) => b.classList.toggle("on", i === beatIdx));
-
-  // 裏打ちスタブ: 8分の裏（0.125, 0.375, 0.625, 0.875）直後で点滅
-  const eighthPhase = (barPhase * 8) % 1;
-  const stabFlash = Math.floor(barPhase * 8) % 2 === 1 && eighthPhase < 0.45;
-  updateStabLamp(barPhase, stabFlash);
-
 }
 
 function startVisuals() {
@@ -326,4 +331,3 @@ function stopVisuals() {
   meterEl.style.width = "0%";
 }
 
-updateStabLamp(0, false);

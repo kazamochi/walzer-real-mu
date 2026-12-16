@@ -33,20 +33,44 @@
   #meter { height: 100%; width: 0%; background: linear-gradient(90deg, #2ea043, #d29922, #f85149); transition: width 60ms linear; }
   #meterLabel { color: #aab3c5; font-size: .85rem; margin-top: .25rem; }
 
-  /* 拍ドット（裏打ちスネア=2・4拍目） */
-  #beats { display: flex; gap: .6rem; margin: .8rem 0; align-items: center; }
-  .beat {
-    width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
-    background: #232838; color: #aab3c5; font-weight: 700; border: 2px solid #333a4a;
+  /* 拍タイムライン（各小節のコード直下に埋め込み） */
+  .timeline { position: relative; display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; margin-top: .45rem; }
+  .beatCell {
+    position: relative; height: 44px; border-radius: .35rem; background: #151a26;
+    border: 1px solid #2b3247; color: #6b768c; overflow: hidden;
   }
-  .beat.on { background: #4f7cff; color: #fff; border-color: #9db8ff; transform: scale(1.15); }
-  .beat.snare.on { background: #d29922; border-color: #f0c75e; }
-  #stabLamp {
-    margin-left: 1rem; padding: .35rem .8rem; border-radius: 999px;
-    background: #232838; color: #6b768c; border: 2px solid #333a4a; font-weight: 700;
+  .beatCell .num { position: absolute; top: 2px; left: 5px; font-weight: 700; font-size: .95rem; }
+  .beatCell .snareTag { position: absolute; bottom: 2px; left: 4px; font-size: .6rem; color: #8a6d1f; }
+  .beatCell .ura {
+    position: absolute; top: 3px; right: 4px; width: 13px; height: 13px; border-radius: 50%;
+    border: 2px solid #3a435e; color: #6b768c; font-size: .55rem; display: grid; place-items: center;
   }
-  #stabLamp.armed { color: #e8eaf0; border-color: #8957e5; }
-  #stabLamp.flash { background: #8957e5; color: #fff; }
+  .beatCell .ura::after { content: "裏"; }
+  .beatCell.on { background: #24365f; color: #fff; border-color: #4f7cff; }
+  .beatCell.on .num { color: #fff; }
+  .beatCell.snare.on { background: #5c4710; border-color: #d29922; }
+  .beatCell.snare.on .snareTag { color: #f0c75e; }
+  .beatCell .ura.stab { background: #8957e5; border-color: #c4a6ff; color: #fff; }
+  /* 4拍目末尾の食いゾーン（最後の16分＝小節の93.75%地点から） */
+  .kuiZone {
+    position: absolute; top: 0; right: 0; width: 25%; height: 100%;
+    background: repeating-linear-gradient(45deg, #2e2608 0 5px, #241d05 5px 10px);
+    border-left: 2px dashed #b58900; color: #d29922;
+    font-size: .58rem; font-weight: 700; writing-mode: vertical-rl;
+    display: grid; place-items: center;
+  }
+  .kuiZone.on { background: #b58900; color: #fff; }
+  .playhead {
+    position: absolute; top: -2px; bottom: -2px; width: 3px; margin-left: -1px;
+    background: #fff; border-radius: 2px; box-shadow: 0 0 6px #4f7cff;
+    left: 0%; opacity: 0; pointer-events: none; z-index: 2;
+  }
+  .bar.now .playhead { opacity: 1; }
+  .kuiBanner {
+    margin-top: .4rem; min-height: 1.35em; font-size: .8rem; font-weight: 700;
+    color: #6b768c; border-radius: .3rem; padding: .12rem .35rem;
+  }
+  .kuiBanner.flash { color: #14161c; background: #f0c75e; }
 
   /* コードチャート */
   #chartWrap { position: relative; max-width: 980px; margin-top: 1rem; }
@@ -56,20 +80,23 @@
     background: #1a1f2b; border: 2px solid #2b3247; border-radius: .6rem;
     padding: .55rem .6rem .65rem; position: relative; overflow: hidden;
   }
-  .bar.now { border-color: #4f7cff; background: #1e2740; }
-  .bar .barNo { font-size: .75rem; color: #6b768c; margin-bottom: .35rem; }
+  .bar { transition: border-color .12s, background .12s, transform .12s; }
+  .bar.now { border-color: #4f7cff; background: #1e2740; box-shadow: 0 0 0 2px #4f7cff55, 0 6px 18px #0008; transform: translateY(-2px); }
+  .bar .barNo {
+    display: inline-block; font-size: .8rem; font-weight: 700; color: #aab3c5;
+    background: #232838; border-radius: 999px; padding: .08rem .55rem; margin-bottom: .4rem;
+  }
+  .bar.now .barNo { background: #4f7cff; color: #fff; }
   .chords { display: flex; gap: .45rem; }
   .chord {
     flex: 1; text-align: center; padding: .55rem .1rem; border-radius: .45rem;
-    background: #232838; font-size: 1.15rem; font-weight: 700; color: #c9d1e0;
+    background: #232838; font-size: 1.3rem; font-weight: 800; color: #c9d1e0;
     border: 2px solid transparent;
   }
   .chord small { display: block; font-size: .68rem; font-weight: 400; color: #6b768c; margin-top: .15rem; }
   .chord.now { background: #4f7cff; color: #fff; border-color: #9db8ff; }
   .chord.now small { color: #dbe6ff; }
   .chord.kui { background: #b58900; color: #fff; border-color: #f0c75e; }
-  .kuiTag { margin-top: .45rem; font-size: .78rem; color: #d29922; min-height: 1em; }
-  .kuiTag.flash { color: #fff; background: #b58900; border-radius: .3rem; padding: 0 .3rem; }
   /* 小節内の進行バー */
   .barProgress { position: absolute; left: 0; bottom: 0; height: 5px; width: 0%; background: #4f7cff; }
   .legend { color: #6b768c; font-size: .85rem; margin-top: .7rem; line-height: 1.6; }
@@ -93,19 +120,12 @@
 <div id="meterWrap"><div id="meter"></div></div>
 <div id="meterLabel">出力レベル（analyser）: 音が出ていればここが動きます</div>
 
-<div id="beats">
-  <div class="beat" data-beat="0">1</div>
-  <div class="beat snare" data-beat="1">2</div>
-  <div class="beat" data-beat="2">3</div>
-  <div class="beat snare" data-beat="3">4</div>
-  <div id="stabLamp">裏打ちスタブ OFF</div>
-</div>
-
 <div id="chartWrap"><div id="chart"></div></div>
 <p class="legend">
-  青＝いま鳴っているコード（各小節 1拍目→3拍目でチェンジ）／
-  黄＝食い：4拍目裏（小節の最後の16分）で次小節のコードを先取り／
-  拍ドットの黄＝裏打ちスネア（2・4拍目）／紫ランプ＝裏打ちスタブ（8分の裏、強度0.5以上）
+  各小節のコード直下が拍タイムライン（1〜4拍、白線＝いまの位置）／
+  青＝いまのコード・拍、2・4拍目の黄＝裏打ちスネア／
+  各拍右上の「裏」丸が紫に光る＝裏打ちスタブ（8分の裏、強度0.5以上）／
+  4拍目末尾の斜線ゾーン＝食い：ここで次小節のコードを先取り（次小節頭が黄に光る）
 </p>
 
 <script type="module" src="./app-mu.js"></script>
