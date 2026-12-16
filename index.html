@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Walzer本物エンジン試作-mu</title>
+<title>Walzerスタジオ（統合版）-mu</title>
 <style>
   :root { color-scheme: dark; }
   body { font-family: system-ui, sans-serif; margin: 1.5rem; padding-bottom: 7.5rem; background: #14161c; color: #e8eaf0; }
@@ -155,8 +155,21 @@
 </script>
 </head>
 <body>
-<h1>Walzer本物エンジン試作-mu</h1>
-<p>本物のRust/WASMエンジン（walzerjs 0.2.0）で再生します。</p>
+<h1>Walzerスタジオ（統合版）-mu</h1>
+<p><strong>ここがWalzerの本体です。</strong>旧Space「Walzerスタジオ」（互換エンジン）と本物エンジン試作を統合し、
+アルバム39曲（作曲30／コード進行勉強用7／耳コピ2）をこちらへ移行しました（2026-12-16）。
+旧SpaceとムーOS内のコピーは統合前の保存版で、新しい曲・修正はここにだけ入ります。</p>
+<p>本物のRust/WASMエンジン（walzerjs 0.2.0）で再生します。解析（Demucs＋BTC）・食い判別・コード編集・MIDI／Walzer形式書き出しもここにあります。</p>
+<section id="libraryBox" style="background:#1a1f2b;border:1px solid #2b3247;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
+<h2 style="font-size:1.05rem;margin:.1rem 0 .6rem">アルバム（旧Walzerスタジオから移行）</h2>
+<div id="albumButtons" style="display:flex;flex-wrap:wrap;gap:.45rem"></div>
+<p id="albumSub" style="font-size:.9rem"></p>
+<div id="librarySongs" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:.5rem;margin-top:.6rem"></div>
+<p id="libraryInfo" style="font-size:.9rem;line-height:1.7"></p>
+<small style="color:#aab3c5">曲を選ぶと進行・BPM・強度を読み込みます（再生は▶ボタン）。
+旧Spaceの専用パターンコード（Strudel風記法）は本物エンジンでそのまま実行できないため、データとして保存のみで、
+伴奏はこちらのパターン（食い・裏打ちは下の演出設定に従います）で鳴ります。旧SpaceのDAWレーン表示・スタイル・ガチャは未移行です。</small>
+</section>
 <p style="font-size:.9rem"><strong>食い・裏打ちについて:</strong> 食い（次コードの先取り）と裏打ちは、解析で見つけたものではなく<strong>伴奏パターンの演出</strong>です。
 音声ファイルを解析した場合は、原曲で実際に食っているかを小節ごとに判別してカードに表示し、伴奏の食いはその判別結果に基づいて入れます（全小節には入れません）。
 判別はBPM・拍位置の推定に依存するため、外れることもあります。</p>

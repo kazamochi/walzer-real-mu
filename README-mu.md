@@ -251,3 +251,14 @@ python3 -m http.server 8765
 - 検証（test-edit-mu.mjs新規）: コード名の分解・合成、全ルート×全クオリティ391小節のWalzerコンパイル警告なし（記法上限のため32小節ずつ）、setChord（1コード→2コード化含む）・insert・duplicate・delete・最後の1小節削除拒否、食い判別の無効化、Undo/Redo（上限・Redo消去）、編集後のMIDI小節数とWalzer形式往復。node --check全JS、test-synth/test-midi/test-kui/test-stem-tools/compile-check通過。test-analyze-mu.mjsは/tmp/synth-mu.wav（事前生成物）が無く実行不可（今回の変更とは無関係の前提不足）。
 - 未確認: ブラウザ実機でのクリック編集・再生中編集の音と途切れ方、エンジン再読み込みの実挙動。GitHub Pages反映は親経由（index.html/app-mu.js/edit-mu.js新規/README-mu.md）。
 - DAW完成までの残り（正直に）: ピアノロール（ノート単位編集）、トラック別ミキサー（音量・パン・ミュート/ソロ）、録音・オーディオトラック配置、メロディ編集、ドラムパターン編集、コードのドラッグ移動・範囲選択コピペ、自動保存（現状はWalzer形式の手動保存のみ）、拍子変更・テンポ変化、エフェクト、プラグイン/VST連携。現状は「コード進行を編集できる伴奏エディタ」の段階で、DAW完成ではない。
+
+## Walzer統合（2026-12-16）
+- mochi「統合させるんだったら先に統合させて」「定期的に弄って品質を高めて」「毎日５つ」。
+- 判断: **このGitHub Pages版をWalzerの本体**とする。理由: 本物Rust/WASMエンジン、Demucs＋BTC解析、食い判別、コード編集、MIDI／Walzer形式書き出しが既にここにあり、毎日5つのブラッシュアップ対象もここ。旧Space「Walzerスタジオ」（slug walzersutazio）は互換エンジンで、解析・本物エンジンを入れるより曲データを移す方が確実だった。
+- 移行したもの: 旧Spaceの `PRESETS` 全39曲（作曲アルバム30／コード進行勉強用7／耳コピ2）を `library-mu.js` へ抽出。アルバム切替UI（index.html libraryBox / app-mu.js renderLibrary）から選んで進行・BPM・強度を読み込み、伴奏再生・編集・MIDI／Walzer書き出しにそのまま使える。耳コピ2曲は原曲名・アーティスト・キー・構成も保持。
+  - `chords` は旧Spaceで「chords.length 小節」の小節頭コード列だったため1小節1コードとして変換。BPMは bpmValue → 専用コードの setcpm → 既定104（勉強用7曲）の順で決め、`bpmSource` に出所を残した。
+  - 旧Spaceの専用パターンコード（Strudel風記法、32曲分）は本物エンジンでそのまま実行できないため `legacyCode` として保存のみ。データを捨ててはいないが、伴奏は本体のパターンで鳴る（食い・裏打ちは演出設定に従う）。
+- 捨てた／未移行のもの: 旧SpaceのDAWレーン表示、スタイル（ポップ/EDM/lo-fi/ロック）、パターンコード編集、ノート編集モード、ランダム進行ガチャ、キー移調UI。これらは本体の毎日5つブラッシュアップで順に取り込む候補（ピアノロール／ミキサー等と合わせて）。
+- 旧SpaceとムーOS内コピー（muos-gong-kai-ban/assets/walzer.html、旧Spaceと同一ファイルであることをmd5で確認）の扱い: 統合前の保存版として残す。新規追加・修正は本体にだけ入れる。Space側への「統合済み」表示とムーOS内コピーの差し替えは、Space編集が必要なため親エージェント側の残作業。
+- 検証（test-library-mu.mjs新規）: 39曲すべて本物エンジンでコンパイル警告なし・イベントあり、Walzer形式往復一致、MIDI生成可。node --check全JS、compile-check、test-edit/test-midi/test-synth/test-kui/test-stem-tools通過。
+- 未確認: ブラウザ実機でのアルバムUI・曲選択・再生の音。GitHub Pages反映は親経由（index.html / app-mu.js / library-mu.js新規 / README-mu.md）。

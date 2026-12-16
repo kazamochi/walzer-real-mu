@@ -29,6 +29,7 @@ import {
   EDIT_ROOTS, EDIT_QUALITIES, parseChordForEdit, composeChord,
   applyEdit, EditHistory, slotBeats,
 } from "./edit-mu.js";
+import { ALBUMS, LIBRARY_SONGS } from "./library-mu.js";
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $("status");
@@ -1237,6 +1238,59 @@ async function setSong(bars, bpm, info, kui = null) {
   setStatus(`取り込み完了: ${bars.length}小節 / BPM${bpm}。「▶ 再生」で鳴らします（元音源モードなら元の曲で追えます）。`);
   return true;
 }
+// ---------- アルバム（旧Space「Walzerスタジオ」から統合移行） ----------
+// 統合の判断（2026-12-16）: 本物エンジン＋解析＋編集＋書き出しがある
+// このGitHub Pages版を本体とし、旧Spaceのアルバム39曲を library-mu.js へ移行。
+// 旧SpaceとムーOS内コピーは統合前の保存版（新規追加・修正はここだけ）。
+let curAlbum = "composed";
+function renderLibrary() {
+  const btnWrap = $("albumButtons");
+  btnWrap.innerHTML = "";
+  for (const album of ALBUMS) {
+    const count = LIBRARY_SONGS.filter((s) => s.album === album.id).length;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "stemBtn" + (album.id === curAlbum ? " listen" : "");
+    btn.textContent = `${album.label}（${count}曲）`;
+    btn.addEventListener("click", () => { curAlbum = album.id; renderLibrary(); });
+    btnWrap.appendChild(btn);
+  }
+  $("albumSub").textContent = ALBUMS.find((a) => a.id === curAlbum)?.sub ?? "";
+  const wrap = $("librarySongs");
+  wrap.innerHTML = "";
+  for (const song of LIBRARY_SONGS.filter((s) => s.album === curAlbum)) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.style.cssText = "text-align:left;background:#232838;color:#e8eaf0;border:1px solid #333a4a;padding:.6rem .7rem";
+    const meta = [song.date, `${song.bars.length}小節`, `BPM${song.bpm}`].filter(Boolean).join(" ・ ");
+    const origin = song.originalTitle
+      ? `<br><small>原曲: ${song.originalTitle}${song.artist ? ` ／ ${song.artist}` : ""}${song.keyLabel ? ` ・ ${song.keyLabel}` : ""}</small>`
+      : "";
+    btn.innerHTML = `<strong></strong><br><small>${meta}</small>${origin}`
+      + `<br><small style="color:#aab3c5">${song.bars.map((b) => b[0]).join(" → ")}</small>`;
+    btn.querySelector("strong").textContent = song.name;
+    btn.addEventListener("click", async () => {
+      const info = `${ALBUMS.find((a) => a.id === song.album)?.label ?? song.album}: ${song.name}`
+        + `（${song.bars.length}小節 / BPM${song.bpm}）`;
+      if (await setSong(song.bars.map((b) => [...b]), song.bpm, info)) {
+        clearOriginalAudio(); // ライブラリ曲に元音源は無い
+        curExportBase = song.id;
+        if (typeof song.intensity === "number") {
+          slider.value = song.intensity;
+          ival.textContent = song.intensity.toFixed(2);
+        }
+        $("libraryInfo").textContent =
+          `${song.name}${song.roman ? `（${song.roman}）` : ""} ${song.desc}`;
+        setStatus(`アルバムから読み込みました: ${song.name}（${song.bars.length}小節 / BPM${song.bpm}）。`
+          + "「▶ 再生」で伴奏再生できます。食い・裏打ちは伴奏パターンの演出設定に従います"
+          + "（旧Spaceの専用パターンコードは保存のみで、そのままは鳴りません）。");
+      }
+    });
+    wrap.appendChild(btn);
+  }
+}
+renderLibrary();
+
 $("importTextBtn").addEventListener("click", async () => {
   const bars = parseChordText($("chordText").value);
   if (await setSong(bars, Number($("bpmInput").value) || 112, `テキスト取り込み: ${bars.length}小節`)) {
