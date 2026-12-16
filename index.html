@@ -121,6 +121,20 @@
   .chord.now { background: #4f7cff; color: #fff; border-color: #9db8ff; }
   .chord.now small { color: #dbe6ff; }
   .chord.kui { background: #b58900; color: #fff; border-color: #f0c75e; }
+  /* 編集（DAW化）: コードをクリックで選択、編集パネルで直す */
+  .chord { cursor: pointer; }
+  .chord:hover { border-color: #4f7cff88; }
+  .chord.selected { border-color: #f0c75e; box-shadow: 0 0 0 2px #f0c75e66; }
+  .bar.selected { border-color: #b58900; }
+  .barTools { display: inline-flex; gap: .3rem; margin-left: .5rem; vertical-align: middle; }
+  .barToolBtn { font-size: .72rem; padding: .18rem .5rem; background: #232838; color: #aab3c5; border: 1px solid #333a4a; }
+  .barToolBtn:hover { color: #fff; border-color: #4f7cff; }
+  .barToolBtn:disabled { opacity: .35; }
+  #editBox select { padding: .5rem; font-size: 1rem; }
+  #editBox .editRow { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; margin-top: .5rem; }
+  #editBox .editBtn { font-size: .95rem; padding: .55rem 1rem; background: #333a4a; color: #e8eaf0; }
+  #editSelected { font-weight: 700; }
+  #undoBtn, #redoBtn { font-size: .95rem; padding: .55rem 1rem; background: #333a4a; color: #e8eaf0; }
   /* 小節内の進行バー */
   .barProgress { position: absolute; left: 0; bottom: 0; height: 5px; width: 0%; background: #4f7cff; }
   .legend { color: #6b768c; font-size: .85rem; margin-top: .7rem; line-height: 1.6; }
@@ -222,6 +236,27 @@ Walzer形式（JSON）はコード進行＋食い判別＋BPMの保存用で、�
 <label>強度（intensity）: <span id="ival">0.70</span>（0.50以上で裏打ちスタブが入ります）<br>
 <input id="intensity" type="range" min="0" max="1" step="0.01" value="0.7"></label>
 
+<section id="editBox" style="background:#1a1f2b;border:1px solid #b58900;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
+<h2 style="font-size:1.05rem;margin:.1rem 0 .4rem">編集（コードを直す・小節をいじる）</h2>
+<p style="font-size:.9rem">小節カードの<strong>コードをクリック</strong>すると選択され、ここでルート・種類・ベース音を変えられます（半小節ごと。1コードだけの小節は後半を変えると2コードになります）。
+小節の追加・複製・削除は各カード右上のボタンか、下のボタンでできます。編集は伴奏再生・MIDI・Walzer形式書き出しにそのまま反映されます。
+編集した小節まわりの食い判別は、原曲の判別でなくなるため消えます。小節数を変えると元音源・ステムとの位置対応はずれます。</p>
+<div class="editRow">
+<span id="editSelected">選択中: –</span>
+<label style="margin:0">ルート <select id="editRoot"></select></label>
+<label style="margin:0">種類 <select id="editQuality"></select></label>
+<label style="margin:0">ベース音 <select id="editBass"></select></label>
+</div>
+<div class="editRow">
+<button id="editInsertBtn" type="button" class="editBtn">選択小節の後ろに追加</button>
+<button id="editDuplicateBtn" type="button" class="editBtn">選択小節を複製</button>
+<button id="editDeleteBtn" type="button" class="editBtn">選択小節を削除</button>
+<button id="undoBtn" type="button" disabled>↩ 元に戻す</button>
+<button id="redoBtn" type="button" disabled>↪ やり直す</button>
+<small style="color:#aab3c5">Ctrl+Z / Ctrl+Shift+Z でも可</small>
+</div>
+</section>
+
 <div id="counter">小節 – / 8　拍 – <small>ループ 0回目</small></div>
 <div id="meterWrap"><div id="meter"></div></div>
 <div id="meterLabel">出力レベル（analyser）: 音が出ていればここが動きます</div>
@@ -232,7 +267,8 @@ Walzer形式（JSON）はコード進行＋食い判別＋BPMの保存用で、�
   カード下のバッジ＝原曲の食い判別（解析結果。BPM・拍位置の推定に依存し外れることもあります）／
   伴奏再生中だけ: 2・4拍目の黄＝裏打ちスネア、各拍右上の「裏」丸＝裏打ちスタブ（伴奏パターンの演出）／
   伴奏で食う小節の再生中だけ: 4拍目末尾の斜線ゾーン＝食い（次小節頭が黄に光る）／
-  小節カードをクリックするとその小節へ移動します（元音源／シンセ再生時）
+  コードをクリックすると編集用に選択されます（上の編集パネルで直せます）／
+  小節カードのコード以外をクリックするとその小節へ移動します（元音源／シンセ再生時）
 </p>
 
 <script type="module" src="./app-mu.js"></script>

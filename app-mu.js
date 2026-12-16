@@ -25,6 +25,10 @@ import { audibleStems, encodeWavPcm16, mixStems } from "./stem-tools-mu.js";
 import { detectKui, kuiSummary } from "./kui-mu.js";
 import { buildMidi, estimateBassNotes } from "./midi-mu.js";
 import { buildWalzerData, serializeWalzerData, parseWalzerData } from "./walzer-file-mu.js";
+import {
+  EDIT_ROOTS, EDIT_QUALITIES, parseChordForEdit, composeChord,
+  applyEdit, EditHistory, slotBeats,
+} from "./edit-mu.js";
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $("status");
@@ -52,6 +56,13 @@ let curBpm = BPM;
 let curInstrument = "keys";
 let curExportBase = "walzer-song"; // 書き出しファイル名の元（Walzer形式読み込み時に更新）
 let isDefaultSong = true;
+// 編集（DAW化）: 選択中の小節・コード位置とUndo履歴
+let selBar = 0;
+let selSlot = 0;
+const editHistory = new EditHistory(100);
+// 小節数を変える編集をしたら、ベースステム音高推定（元曲のタイミング前提）は
+// MIDI書き出しに使わない（ずれたベースを嘘として出さない）
+let bassEstimateValid = true;
 const secPerBar = () => (60 / curBpm) * BEATS_PER_BAR;
 const loopSec = () => secPerBar() * curBars.length;
 const KUI_AT = 0.9375; // 小節内の食い位置（4拍目裏＝最後の16分）
@@ -76,22 +87,34 @@ function buildChart() {
   lastDrawnBar = -1; lastKuiTarget = -1; lastCounterText = "";
   const frag = document.createDocumentFragment();
   curBars.forEach((chordsInBar, i) => {
-    const a = chordsInBar[0];
-    const b = chordsInBar[Math.min(1, chordsInBar.length - 1)];
     const next = curBars[(i + 1) % curBars.length][0];
     const bar = document.createElement("div");
-    bar.className = "bar";
+    bar.className = "bar" + (i === selBar ? " selected" : "");
     const cells = [1, 2, 3, 4].map((n) => `
       <div class="beatCell${n % 2 === 0 ? " snare" : ""}" data-beat="${n - 1}">
         <span class="num">${n}</span><span class="ura"></span>
         ${n % 2 === 0 ? '<span class="snareTag">スネア</span>' : ""}
         ${n === 4 ? '<span class="kuiZone">食い↪</span>' : ""}
       </div>`).join("");
+    // コードは小節内の全スロットを表示し、クリックで編集選択できる。
+    // 1コード小節は後半（3拍目）も同じコードとして出し、そこを編集すると
+    // 2コード小節に広がる（edit-mu.js setChord）。
+    const beats = slotBeats(chordsInBar);
+    const slots = chordsInBar.length === 1
+      ? [{ chord: chordsInBar[0], slot: 0, beat: 0 },
+         { chord: chordsInBar[0], slot: 1, beat: 2 }]
+      : chordsInBar.map((chord, slot) => ({ chord, slot, beat: beats[slot] }));
+    const chordHtml = slots.map(({ chord, slot, beat }) => `
+      <div class="chord${i === selBar && slot === selSlot ? " selected" : ""}"
+           data-slot="${slot}" title="クリックで編集選択">${chord}<small>${beat + 1}拍目</small></div>`).join("");
     bar.innerHTML = `
-    <div class="barNo">${i + 1}小節目</div>
-    <div class="chords">
-      <div class="chord" data-half="0">${a}<small>1拍目</small></div>
-      <div class="chord" data-half="1">${b}<small>3拍目</small></div>
+    <div class="barNo">${i + 1}小節目</div><span class="barTools">
+      <button type="button" class="barToolBtn" data-bar-action="insert" title="この小節の後ろに小節を追加">＋追加</button>
+      <button type="button" class="barToolBtn" data-bar-action="duplicate" title="この小節を複製">複製</button>
+      <button type="button" class="barToolBtn" data-bar-action="delete" title="この小節を削除"
+        ${curBars.length <= 1 ? "disabled" : ""}>削除</button>
+    </span>
+    <div class="chords">${chordHtml}
     </div>
     <div class="timeline">${cells}<div class="playhead"></div></div>
     ${kuiBadgeHtml(i)}
@@ -596,9 +619,15 @@ function drawAt(totalPos, wrap) {
     cell.classList.toggle("on", beat === beatIdx);
     e.uras[beat].classList.toggle("stab", armed && beat === beatIdx && inUra);
   });
-  e.chords.forEach((c, half) => {
-    c.classList.toggle("now", !kui && (half === 0 ? barPhase < 0.5 : barPhase >= 0.5));
-    if (half === 0 && kuiTarget !== nowBar) c.classList.remove("kui");
+  // コードスロットごとの担当範囲（拍）でハイライトする
+  const beats = slotBeats(curBars[nowBar]);
+  const slotRanges = curBars[nowBar].length === 1
+    ? [[0, 2], [2, 4]]
+    : beats.map((b, s) => [b, beats[s + 1] ?? 4]);
+  e.chords.forEach((c, slot) => {
+    const [from, to] = slotRanges[slot] ?? [0, 4];
+    c.classList.toggle("now", !kui && beatFloat >= from && beatFloat < to);
+    if (slot === 0 && kuiTarget !== nowBar) c.classList.remove("kui");
   });
   if (kuiTarget >= 0) barEls[kuiTarget].chords[0].classList.add("kui");
 }
@@ -677,12 +706,27 @@ $("offsetInput").addEventListener("input", (e) => {
   originalOffset = Number(e.target.value) || 0;
 });
 
-// 小節カードをクリックでその小節へ移動（元音源／シンセ）
+// 小節カードのクリック: コード=編集選択 / 小節ボタン=追加・複製・削除 /
+// それ以外=その小節へ移動（元音源／シンセ）
 chartEl.addEventListener("click", (e) => {
   const barEl = e.target.closest(".bar");
   if (!barEl) return;
   const idx = barEls.findIndex((x) => x.bar === barEl);
   if (idx < 0) return;
+  const toolBtn = e.target.closest("[data-bar-action]");
+  if (toolBtn) {
+    const action = toolBtn.dataset.barAction;
+    if (action === "insert") doEdit({ type: "insertBar", index: idx + 1 }, `${idx + 1}小節目の後ろに小節を追加`);
+    else if (action === "duplicate") doEdit({ type: "duplicateBar", bar: idx }, `${idx + 1}小節目を複製`);
+    else if (action === "delete") doEdit({ type: "deleteBar", bar: idx }, `${idx + 1}小節目を削除`);
+    return;
+  }
+  const chordEl = e.target.closest(".chord");
+  if (chordEl) {
+    selectChord(idx, Number(chordEl.dataset.slot) || 0);
+    return;
+  }
+  selectChord(idx, 0);
   const targetPos = idx * secPerBar();
   if (playMode === "original" && stemBuffers) {
     stemOffset = Math.max(0, targetPos - originalOffset);
@@ -697,6 +741,168 @@ chartEl.addEventListener("click", (e) => {
   }
 });
 
+
+// ---------- 編集（DAW化の核） ----------
+// mochi「きみは自分でいじれるDAW完成させなきゃいけないんだから」
+// コード選択→ルート/種類/ベース音の変更、小節の追加・複製・削除、Undo/Redo。
+// 編集は curBars を直接書き換えるので、伴奏再生（シンセは次の小節から、
+// エンジンは再読み込み）・MIDI・Walzer書き出しにそのまま反映される。
+const editRootEl = $("editRoot");
+const editQualityEl = $("editQuality");
+const editBassEl = $("editBass");
+for (const root of EDIT_ROOTS) {
+  editRootEl.add(new Option(root, root));
+  editBassEl.add(new Option(root, root));
+}
+editBassEl.insertBefore(new Option("（ルートと同じ）", ""), editBassEl.firstChild);
+for (const [value, label] of EDIT_QUALITIES)
+  editQualityEl.add(new Option(label ? `${value || "（なし）"} ${label}` : value, value));
+
+function snapshotForHistory() {
+  return { bars: curBars, kui: curKui, selBar, selSlot, isDefaultSong, bassEstimateValid };
+}
+function selectedChordName() {
+  const bar = curBars[selBar] ?? ["C"];
+  return bar[Math.min(selSlot, bar.length - 1)] ?? "C";
+}
+function refreshEditUi() {
+  selBar = Math.max(0, Math.min(selBar, curBars.length - 1));
+  const bar = curBars[selBar];
+  selSlot = Math.max(0, Math.min(selSlot, Math.max(1, bar.length - 1)));
+  const name = selectedChordName();
+  const beats = slotBeats(bar);
+  const beat = bar.length === 1 ? selSlot * 2 : (beats[selSlot] ?? 0);
+  $("editSelected").textContent =
+    `選択中: ${selBar + 1}小節目 ${beat + 1}拍目「${name}」（全${curBars.length}小節）`;
+  const parsed = parseChordForEdit(name);
+  const editable = !!parsed;
+  for (const el of [editRootEl, editQualityEl, editBassEl]) el.disabled = !editable;
+  if (parsed) {
+    editRootEl.value = parsed.root;
+    editQualityEl.value = parsed.quality;
+    editBassEl.value = parsed.bass;
+  } else {
+    $("editSelected").textContent += " ※このコード表記は編集UI未対応（追加・複製・削除は可）";
+  }
+  $("editDeleteBtn").disabled = curBars.length <= 1;
+  $("undoBtn").disabled = !editHistory.canUndo;
+  $("redoBtn").disabled = !editHistory.canRedo;
+}
+function selectChord(barIdx, slot) {
+  selBar = barIdx;
+  selSlot = slot;
+  buildChart();
+  refreshEditUi();
+}
+
+// 編集後に再生へ反映する。シンセは getState 経由で次の小節から新進行、
+// エンジンは同じ位置で再読み込み、事前描画mp3は編集で無効になるため
+// シンセへ切り替える。元音源/ステム再生は止めない（位置対応がずれる旨は表示）。
+let engineReloading = false;
+async function reflectEditInPlayback() {
+  loaded = false;
+  if (fallbackMode === "mp3") {
+    const wasPlaying = playing;
+    fallbackAudio?.pause();
+    fallbackMode = null;
+    if (wasPlaying && playMode === "accomp") {
+      await startFallback("編集したため事前描画mp3は使えません");
+    }
+    return;
+  }
+  if (player && playing && playMode === "accomp" && !engineReloading) {
+    engineReloading = true;
+    try {
+      const pos = player.position() % loopSec();
+      await player.pause();
+      await withTimeout(
+        player.load(makeSongFromBars(curBars, curBpm, curInstrument, effectiveKuiFlags())),
+        30000, "編集反映のエンジン再読み込み");
+      loaded = true;
+      anchor = { pos, at: performance.now() };
+      await player.play(pos);
+    } catch (err) {
+      console.error(err);
+      playing = false;
+      stopVisuals();
+      playBtn.disabled = false; stopBtn.disabled = true;
+      setStatus(`編集は反映済みですが、エンジン再読み込みに失敗しました: ${err?.message ?? err}\n「▶ 再生」で鳴らし直してください。`, "error");
+    } finally {
+      engineReloading = false;
+    }
+  }
+}
+
+async function doEdit(op, description) {
+  let next;
+  try {
+    next = applyEdit({ bars: curBars, kui: curKui }, op);
+  } catch (err) {
+    setStatus(`✕ 編集できませんでした: ${err?.message ?? err}`, "error");
+    return;
+  }
+  editHistory.push(snapshotForHistory());
+  curBars = next.bars;
+  curKui = next.kui;
+  isDefaultSong = false; // 編集したらデフォルト曲の事前描画mp3とは別物
+  if (op.type !== "setChord") bassEstimateValid = false;
+  if (op.type === "insertBar") { selBar = op.index; selSlot = 0; }
+  if (op.type === "duplicateBar") { selBar = op.bar + 1; selSlot = 0; }
+  if (op.type === "deleteBar") { selBar = Math.min(op.bar, curBars.length - 1); selSlot = 0; }
+  buildChart();
+  refreshEditUi();
+  setStatus(
+    `✏ 編集: ${description}（全${curBars.length}小節）。伴奏・MIDI・Walzer書き出しに反映されます。` +
+      (op.type !== "setChord" && (originalAudio || stemBuffers)
+        ? "\n※小節数を変えたため、元音源・ステムとの位置対応はずれます（MIDIのベース推定も使わなくなります）。"
+        : ""),
+  );
+  await reflectEditInPlayback();
+}
+
+async function doUndoRedo(which) {
+  const restored = which === "undo"
+    ? editHistory.undo(snapshotForHistory())
+    : editHistory.redo(snapshotForHistory());
+  if (!restored) return;
+  curBars = restored.bars;
+  curKui = restored.kui;
+  selBar = restored.selBar; selSlot = restored.selSlot;
+  isDefaultSong = restored.isDefaultSong;
+  bassEstimateValid = restored.bassEstimateValid;
+  buildChart();
+  refreshEditUi();
+  setStatus(which === "undo"
+    ? `↩ 元に戻しました（全${curBars.length}小節）。`
+    : `↪ やり直しました（全${curBars.length}小節）。`);
+  await reflectEditInPlayback();
+}
+
+for (const el of [editRootEl, editQualityEl, editBassEl]) {
+  el.addEventListener("change", () => {
+    const chord = composeChord(editRootEl.value, editQualityEl.value, editBassEl.value);
+    if (chord === selectedChordName()) return;
+    doEdit(
+      { type: "setChord", bar: selBar, slot: selSlot, chord },
+      `${selBar + 1}小節目を ${chord} に変更`,
+    );
+  });
+}
+$("editInsertBtn").addEventListener("click", () =>
+  doEdit({ type: "insertBar", index: selBar + 1 }, `${selBar + 1}小節目の後ろに小節を追加`));
+$("editDuplicateBtn").addEventListener("click", () =>
+  doEdit({ type: "duplicateBar", bar: selBar }, `${selBar + 1}小節目を複製`));
+$("editDeleteBtn").addEventListener("click", () =>
+  doEdit({ type: "deleteBar", bar: selBar }, `${selBar + 1}小節目を削除`));
+$("undoBtn").addEventListener("click", () => doUndoRedo("undo"));
+$("redoBtn").addEventListener("click", () => doUndoRedo("redo"));
+window.addEventListener("keydown", (e) => {
+  if (!(e.metaKey || e.ctrlKey) || isFormTarget(e.target)) return;
+  const key = e.key.toLowerCase();
+  if (key === "z" && !e.shiftKey) { e.preventDefault(); doUndoRedo("undo"); }
+  else if ((key === "z" && e.shiftKey) || key === "y") { e.preventDefault(); doUndoRedo("redo"); }
+});
+refreshEditUi();
 
 // ---------- Demucsステム再生 ----------
 function clearStems() {
@@ -936,7 +1142,9 @@ $("exportMidiBtn").addEventListener("click", () => {
     // ベースは分離できていればベースステムから音高推定、無ければルート音
     let bassNotes = null;
     let bassNote = "ベース: コードのルート音パターン（ステム分離なし）";
-    if (stemBuffers?.bass) {
+    if (stemBuffers?.bass && !bassEstimateValid) {
+      bassNote = "ベース: 小節数を編集したため音高推定は使わず、コードのルート音パターン";
+    } else if (stemBuffers?.bass) {
       const buf = stemBuffers.bass;
       const est = estimateBassNotes(
         [buf.getChannelData(0), buf.getChannelData(1)],
@@ -1018,12 +1226,14 @@ async function setSong(bars, bpm, info, kui = null) {
   if (!bars.length) { setStatus("✕ コードが読み取れませんでした。", "error"); return false; }
   if (playing) await pauseCurrent();
   curBars = bars; curBpm = bpm; isDefaultSong = false; curKui = kui;
+  editHistory.clear(); selBar = 0; selSlot = 0; bassEstimateValid = true;
   $("bpmInput").value = bpm;
   $("songInfo").textContent = info;
   loaded = false; anchor = { pos: 0, at: 0 };
   synthPausedTotal = null;
   if (fallbackMode === "mp3") fallbackMode = null; // mp3はデフォルト曲専用
   buildChart();
+  refreshEditUi();
   setStatus(`取り込み完了: ${bars.length}小節 / BPM${bpm}。「▶ 再生」で鳴らします（元音源モードなら元の曲で追えます）。`);
   return true;
 }
