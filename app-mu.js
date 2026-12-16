@@ -18,6 +18,7 @@
 import { Player } from "walzerjs";
 import { makeSong, makeSongFromBars, BPM, BEATS_PER_BAR, CHART } from "./song-mu.js";
 import { analyzeChords, estimateBpm, parseChordText } from "./analyze-mu.js";
+import { analyzeBtc } from "./btc-mu.js";
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $("status");
@@ -377,9 +378,17 @@ $("audioFile").addEventListener("change", async (e) => {
       mono[i] = v / buf.numberOfChannels;
     }
     const bpm = estimateBpm(mono, sr);
-    const { bars, key, meanScore } = analyzeChords(mono, sr, bpm);
-    await setSong(bars, bpm,
-      `${file.name}: 推定BPM${bpm} / キー推定 ${key} / 照合スコア ${meanScore.toFixed(2)}（1に近いほど自信あり。外れることもあります）`);
+    try {
+      // BTCモデル（個人利用・非商用。重みライセンス不透明のため）
+      const { bars, meanScore } = await analyzeBtc(mono, bpm, (m) => setStatus(m, "loading"));
+      await setSong(bars, bpm,
+        `${file.name}: BTCモデル解析 / 推定BPM${bpm} / 平均確信度 ${meanScore.toFixed(2)}（外れることもあります）`);
+    } catch (btcErr) {
+      console.warn("BTC解析失敗、テンプレート方式へフォールバック:", btcErr);
+      const { bars, key, meanScore } = analyzeChords(mono, sr, bpm);
+      await setSong(bars, bpm,
+        `${file.name}: 自前解析（BTC失敗のため）/ 推定BPM${bpm} / キー推定 ${key} / 照合スコア ${meanScore.toFixed(2)}`);
+    }
   } catch (err) {
     setStatus(`✕ 解析エラー: ${err?.message ?? err}`, "error");
   }

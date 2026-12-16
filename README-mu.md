@@ -121,3 +121,15 @@ python3 -m http.server 8765
 - 公開モデル調査: Essentia.jsはAGPL-3.0でChordsDetectionは三和音のみ。BTC系ONNX（ChordMini等、約13-17MB、MIT表記）はあるが学習データ由来のライセンス不透明＋librosa互換CQT実装が必要で即組み込みは見送り。
 - 代わりにテンプレート方式を改善: 非コード音ペナルティ、平均除去、スペクトルピークのみのクロマ、ベース帯域分離でルート手がかり、Viterbi平滑化。
 - 精度（半小節単位）: 合成C-Am-F-G 16/16完全一致（改善前は7th誤検出多数）。描画音源（ドラム+ベース+keys）ルート一致 1/16→6/16、完全一致3/16。実曲・実機・音は未確認。
+
+## BTCモデル組み込み（2026-12-16）
+- モデル: BTC large vocabulary（jayg996/BTC-ISMIR19、MIT）のONNX版 ichinaski/chordwave-models `onnx/btc_large.onnx`（13,068,215 bytes、sha256はmanifestと一致確認）。入力 features [1,108,144] → 出力 probs [1,108,170]。
+- CQT特徴抽出: ChordWave（ichinaski/chordwave、MIT）src/ml/btcDsp.ts + fft.ts を型を外して移植（btc-mu.js）。22050Hz mono、hop2048、log-CQT 144bins、正規化済み。ダウンミックスは算術平均（BTCはゲイン感度あり）。
+- 推論: onnxruntime-web 1.23.2（jsDelivr CDN）、WebGPU優先・失敗時WASM。108フレーム窓を54フレーム刻みで重ね、中央部のみ採用。9フレーム平滑化＋argmax→半小節多数決で小節カード化。BTC失敗時は既存テンプレート方式へフォールバック。
+- モデル配置の判断: GitHub Pagesには置かずHuggingFaceから直接取得。理由: 13MBをリポジトリに入れるとclone/更新が重くなる、HFはCORS許可（Access-Control-Expose-Headers確認）でブラウザ取得可、ChordWave本家も同じ方式。欠点: HF障害時はフォールバック解析になる。
+- ライセンス注意: BTC重みはIsophonics等（CC BY-NC-SA）学習由来で重みライセンス不透明。個人利用・非商用の範囲で使う（画面にも明記）。
+- 精度検証（Node CQT + Python onnxruntime 1.32 CPU、test-btc-mu.mjs、半小節単位）:
+  - 合成C-Am-F-G（BPM120）: ルート13/16・完全13/16（テンプレート方式は16/16。AmをCと誤る）
+  - 描画音源（ドラム+ベース+keys、BPM112、正解既知）: ルート13/16・完全6/16（テンプレート方式はルート6/16・完全3/16）
+  - つまり実音源寄りではBTCが大きく勝ち、単純な合成音ではテンプレートが勝つ。
+- 未確認: ブラウザ実機でのonnxruntime-web推論・音・実曲精度。GitHub Pages反映は親経由（index.html/app-mu.js/btc-mu.js/README-mu.md）。
