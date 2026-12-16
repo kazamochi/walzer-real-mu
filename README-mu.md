@@ -171,3 +171,17 @@ python3 -m http.server 8765
 - 検証: node --check全ファイル通過。test-synth-mu.mjs新規（BTC全クオリティ×全ルート解釈、食い/スネア/スタブ配置、モックAudioContextでスケジューラ開始・一時停止・途中再開・位置計算）通過。既存test-analyze-mu.mjs・compile-check-mu.mjsも通過。
 - 未確認: ブラウザ実機でのシンセ再生・音、元音源同期のずれ具合。diag-mu.htmlの診断結果は未入手のため、addModuleが止まる根本原因は未特定（フォールバックで回避）。
 - GitHub Pages反映対象: index.html / app-mu.js / synth-mu.js（新規）/ README-mu.md。
+
+## Demucsステム分離→コード解析（2026-12-16）
+- mochi「それ作って」。BTC単体の精度が耳コピレベルに届かないため、Demucsで分解してから解析するパイプラインを追加。
+- モデル: HTDemucs ONNX（ichinaski/chordwave-models onnx/htdemucs_fp32.onnx、176,566,107 bytes、MIT表記、sha256がmanifestと一致確認）。HuggingFaceから直接取得（初回のみ約176MB、進捗表示あり）。onnxruntime-web、WebGPU優先→WASM。
+- STFT/iSTFTはJS側で計算（demucs-mu.js新規。ChordWave docs/demucs-dsp.md記載の式: 44100Hz、segment 343980サンプル=7.8秒、FFT4096/hop1024、spec[1,4,2048,336]、チャンクoverlap 0.25・三角窓、曲全体を平均0分散1に正規化）。
+- 流れ: 音声ファイル→44100Hz stereo変換→4ステム分離（ドラム/ベース/その他/ボーカル）→「その他＋ベース」を22050Hz mono化してBTC解析。分離前解析も実行し、画面に分離前後の進行を比較表示（採用は分離後）。分離失敗時は理由を表示して分離なし解析へ自動フォールバック。チェックボックスで分離の有無を切替可（既定ON）。
+- ステム再生: 元音源モードで4ステムを再生し、チェックでミュート切替。小節カード同期・クリック移動・ずれ調整もステム再生に連動。
+- ライセンス注意: Demucsの重みはMUSDB等（研究用途素材を含む）学習データ由来で重みライセンス不透明。画面とここに個人利用・非商用の注意書きを明記。
+- 検証（test-demucs-mu.mjs新規）: JS製STFT→iSTFT往復誤差1.49e-8。描画音源（34.3秒、BPM112、正解既知）を実モデルで分離（Python onnxruntime CPU、6セグメント、合計84.6秒＝7.8秒セグメントあたり約8〜11秒＋初回ロード。ブラウザWebGPUでは未測定）。
+  - 分離品質目安: ステム合計と元のRMS誤差0.0019（元RMS0.1800）。ボーカルRMSほぼ0（元がインストのため妥当）。
+  - BTC精度（半小節16区間）: 分離前 ルート13/16・完全6/16 → その他＋ベース ルート15/16・完全15/16。その他のみ ルート13/16・完全13/16。その他＋ベース＋ボーカルも15/16・15/16。
+  - つまりこの音源では分離で7th系まで当たるようになった。実曲での精度は未確認。
+- 注意: 176MB取得＋分離推論は重い。271秒の曲なら約47チャンクで、CPU/WASMでは数分以上かかる見込み（WebGPU実機未測定）。解析範囲は従来通り先頭300秒・最大32小節。
+- 未確認: ブラウザ実機でのDemucs推論（WebGPU/WASM）・メモリ・音・実曲精度。GitHub Pages反映は親経由（index.html/app-mu.js/demucs-mu.js新規/README-mu.md）。

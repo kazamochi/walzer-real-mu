@@ -112,7 +112,20 @@
 <h2 style="font-size:1.05rem;margin:.1rem 0 .6rem">曲を取り込む（BTCモデル解析）</h2>
 <p style="font-size:.9rem">手元の音声ファイル（mp3/wav/m4a（AAC）等）を読み込んで、BTCコード認識モデル（初回のみ約13MB取得）で解析します。失敗時は自前の簡易解析に切り替わります。コード進行テキストの貼り付けでも取り込めます。※ALAC（Appleロスレス）のm4aはブラウザでデコードできません。</p>
 <p style="font-size:.8rem;color:#aab3c5">BTCモデルの重みは学習データ（CC BY-NC-SA）由来でライセンスが不透明なため、個人利用・非商用の範囲で使ってください。</p>
+<label style="background:#232838;border-radius:.5rem;padding:.7rem .9rem">
+<input id="useDemucs" type="checkbox" checked>
+<strong>ステム分離してから解析する（Demucs）</strong><br>
+<small style="color:#aab3c5">曲をドラム／ベース／その他／ボーカルに分解し、「その他＋ベース」でコード解析します（ドラムとボーカルが邪魔しなくなる分、精度が上がります）。
+初回のみモデル約176MBを取得し、分離には曲の長さに応じて時間がかかります（長い曲ほど長くかかります）。
+Demucsの重みも研究用データ由来でライセンスが不透明なため、個人利用・非商用の範囲で使ってください。
+分離に失敗した場合は、分離なし解析に自動で切り替わります。</small></label>
 <label>音声ファイルからコード解析<br><input id="audioFile" type="file" accept="audio/*,.m4a,.mp3,.wav,.ogg,.flac,.aac"></label>
+<div id="stemBox" style="display:none;margin-top:.8rem;background:#232838;border-radius:.5rem;padding:.7rem .9rem">
+<strong>ステム（元音源モードで再生／ミュート切替）</strong>
+<div id="stemToggles" style="margin-top:.4rem"></div>
+<small style="color:#aab3c5">再生モードを「元音源再生」にして▶再生すると、チェックしたステムだけが鳴ります。</small>
+</div>
+<div id="compareBox" style="display:none;margin-top:.8rem;font-size:.9rem;line-height:1.7"></div>
 <label>コード進行テキスト（例: | Am7 Dm7 | G7 Cmaj7 | ／小節番号付きコピペも可）<br>
 <textarea id="chordText" rows="4" style="width:min(720px,92vw)" placeholder="| Am7 Dm7 | G7 Cmaj7 | Fmaj7 Bm7b5 | E7 Am7 |"></textarea></label>
 <button id="importTextBtn" type="button">テキストを取り込む</button>

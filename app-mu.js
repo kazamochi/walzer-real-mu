@@ -20,6 +20,7 @@ import { makeSong, makeSongFromBars, BPM, BEATS_PER_BAR, CHART } from "./song-mu
 import { analyzeChords, estimateBpm, parseChordText, detectAudioCodec } from "./analyze-mu.js";
 import { analyzeBtc } from "./btc-mu.js";
 import { createSynthPlayer } from "./synth-mu.js";
+import { separateStems, STEM_NAMES, STEM_LABELS } from "./demucs-mu.js";
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $("status");
@@ -111,6 +112,11 @@ let originalName = "";
 let originalPlaying = false;
 let originalOffset = 0; // 秒。+でチャート表示を進める（小節頭のずれ調整）
 let rafId = null;
+// Demucsステム（分離できた場合のみ）。元音源モードでミュート切替しながら再生する
+let stems = null; // {drums:[L,R], bass:[L,R], other:[L,R], vocals:[L,R]} 44100Hz
+let stemBuffers = null, stemGains = null, stemSources = null;
+let stemPlaying = false, stemOffset = 0, stemStartedAt = 0;
+const stemMuted = new Set();
 // position() は約42ms間隔で更新されるので、間を補間する
 let anchor = { pos: 0, at: 0 };
 
@@ -167,9 +173,26 @@ playBtn.addEventListener("click", async () => {
   playBtn.disabled = true;
   // 元音源モード: 解析した元の曲を再生し、チャートを再生位置に同期する
   if (playMode === "original") {
-    if (!originalAudio) {
+    if (!originalAudio && !stems) {
       setStatus("✕ 元音源がありません。先に音声ファイルを解析してください（解析した元の曲を再生しながらコード進行を追えます）。", "error");
       playBtn.disabled = false;
+      return;
+    }
+    if (stems) {
+      try {
+        await playStems();
+        originalPlaying = true; playing = true; stopBtn.disabled = false;
+        $("meterLabel").textContent = "ステム再生中（レベルメーターは表示しません）";
+        setStatus(
+          `▶ ステム再生中: ${originalName}（推定BPM${curBpm} / ${curBars.length}小節分のチャートが同期します）。\n` +
+            `上のステムのチェックでミュート切替できます。小節頭がずれる場合は「ずれ調整」で合わせてください。`,
+          "playing",
+        );
+        startVisuals();
+      } catch (err) {
+        setStatus(`✕ ステムを再生できませんでした: ${err?.message ?? err}`, "error");
+        playBtn.disabled = false;
+      }
       return;
     }
     try {
@@ -339,7 +362,10 @@ playBtn.addEventListener("click", async () => {
 
 // いま鳴っているものを止める（再開位置は各方式で保持）
 async function pauseCurrent() {
-  if (originalPlaying && originalAudio) {
+  if (stemPlaying) {
+    pauseStems();
+    originalPlaying = false;
+  } else if (originalPlaying && originalAudio) {
     originalAudio.pause();
     originalPlaying = false;
   } else if (fallbackMode === "synth" && synthPlayer && playing) {
@@ -381,8 +407,9 @@ function draw() {
   if (!playing) return;
 
   // 元音源: 再生位置＋ずれ調整をそのまま小節位置にする（ループしない）
-  if (originalPlaying && originalAudio) {
-    drawAt(Math.max(0, originalAudio.currentTime + originalOffset), false);
+  if (originalPlaying && (stems || originalAudio)) {
+    const t = stems ? stemCurrentTime() : originalAudio.currentTime;
+    drawAt(Math.max(0, t + originalOffset), false);
     rafId = requestAnimationFrame(draw);
     return;
   }
@@ -475,6 +502,8 @@ function stopVisuals() {
 
 // ---------- 元音源（解析した元の曲） ----------
 function clearOriginalAudio() {
+  clearStems();
+  $("compareBox").style.display = "none";
   if (originalAudio) originalAudio.pause();
   if (originalUrl) URL.revokeObjectURL(originalUrl);
   originalAudio = null; originalUrl = null; originalName = "";
@@ -526,7 +555,11 @@ chartEl.addEventListener("click", (e) => {
   const idx = barEls.findIndex((x) => x.bar === barEl);
   if (idx < 0) return;
   const targetPos = idx * secPerBar();
-  if (playMode === "original" && originalAudio) {
+  if (playMode === "original" && stems) {
+    stemOffset = Math.max(0, targetPos - originalOffset);
+    if (stemPlaying) { stopStemSources(); startStemSources(); }
+    else drawAt(Math.max(0, stemOffset + originalOffset), false);
+  } else if (playMode === "original" && originalAudio) {
     originalAudio.currentTime = Math.max(0, targetPos - originalOffset);
     if (!playing) drawAt(Math.max(0, originalAudio.currentTime + originalOffset), false);
   } else if (fallbackMode === "synth" && synthPlayer) {
@@ -534,6 +567,83 @@ chartEl.addEventListener("click", (e) => {
     else { synthPausedTotal = targetPos; drawAt(targetPos, true); }
   }
 });
+
+
+// ---------- Demucsステム再生 ----------
+function clearStems() {
+  stopStemSources();
+  stems = null; stemBuffers = null; stemGains = null;
+  stemPlaying = false; stemOffset = 0; stemMuted.clear();
+  $("stemBox").style.display = "none";
+}
+function stopStemSources() {
+  if (stemSources) for (const src of stemSources) { try { src.stop(); } catch {} }
+  stemSources = null;
+}
+function stemDuration() { return stems ? stems.other[0].length / 44100 : 0; }
+function stemCurrentTime() {
+  return stemPlaying ? stemOffset + (audioCtx.currentTime - stemStartedAt) : stemOffset;
+}
+function startStemSources() {
+  stemSources = STEM_NAMES.map((name) => {
+    const src = audioCtx.createBufferSource();
+    src.buffer = stemBuffers[name];
+    src.connect(stemGains[name]);
+    src.start(0, Math.min(stemOffset, Math.max(0, stemDuration() - 0.05)));
+    return src;
+  });
+  stemStartedAt = audioCtx.currentTime;
+  stemSources[0].onended = () => {
+    if (!stemPlaying || stemCurrentTime() < stemDuration() - 0.2) return;
+    stemPlaying = false; originalPlaying = false; playing = false; stemOffset = 0;
+    stopVisuals();
+    playBtn.disabled = false; stopBtn.disabled = true;
+    setStatus("■ ステム再生が終わりました。「▶ 再生」で最初から流せます。");
+  };
+}
+async function playStems() {
+  audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
+  await audioCtx.resume().catch(() => {});
+  if (stemOffset >= stemDuration() - 0.05) stemOffset = 0;
+  stopStemSources();
+  startStemSources();
+  stemPlaying = true;
+}
+function pauseStems() {
+  stemOffset = Math.min(stemCurrentTime(), stemDuration());
+  stopStemSources();
+  stemPlaying = false;
+}
+function setStems(newStems) {
+  clearStems();
+  stems = newStems;
+  audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
+  stemBuffers = {}; stemGains = {};
+  for (const name of STEM_NAMES) {
+    const [l, r] = stems[name];
+    const buf = audioCtx.createBuffer(2, l.length, 44100);
+    buf.copyToChannel(l, 0); buf.copyToChannel(r, 1);
+    stemBuffers[name] = buf;
+    const g = audioCtx.createGain();
+    g.connect(audioCtx.destination);
+    stemGains[name] = g;
+  }
+  const box = $("stemToggles");
+  box.innerHTML = "";
+  for (const name of STEM_NAMES) {
+    const label = document.createElement("label");
+    label.style.cssText = "display:inline-block;margin:0 1rem .3rem 0";
+    const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.checked = true;
+    cb.addEventListener("change", () => {
+      if (cb.checked) stemMuted.delete(name); else stemMuted.add(name);
+      if (stemGains?.[name]) stemGains[name].gain.value = cb.checked ? 1 : 0;
+    });
+    label.append(cb, ` ${STEM_LABELS[name]}`);
+    box.appendChild(label);
+  }
+  $("stemBox").style.display = "block";
+}
 
 // ---------- 取り込み ----------
 async function setSong(bars, bpm, info) {
@@ -631,25 +741,76 @@ $("audioFile").addEventListener("change", async (e) => {
     setStatus(`解析中… ${detail}\n段階: ${stage}`, "loading");
     const bpm = estimateBpm(mono, 22050);
     detail += ` / 推定BPM${bpm}`;
-    try {
-      stage = "BTCモデル解析";
-      // BTCモデル（個人利用・非商用。重みライセンス不透明のため）
-      const { bars, meanScore } = await analyzeBtc(mono, bpm, (m) =>
-        setStatus(`${m}\n${detail}`, "loading"));
-      if (!bars.length) throw new Error(`BTC解析で小節が0件（長さ${buf.duration.toFixed(1)}秒, BPM${bpm}）`);
-      if (await setSong(bars, bpm,
-        `${file.name}: BTCモデル解析 / ${detail} / 平均確信度 ${meanScore.toFixed(2)}（外れることもあります）`)) {
-        setOriginalAudio(file, buf.duration);
+    // BTC解析（失敗時は自前解析）。戻り値 {bars, info}
+    const runAnalysis = async (monoIn, label) => {
+      try {
+        const { bars, meanScore } = await analyzeBtc(monoIn, bpm, (m) =>
+          setStatus(`${m}\n${detail}`, "loading"));
+        if (!bars.length) throw new Error(`BTC解析で小節が0件（BPM${bpm}）`);
+        return { bars, info: `${label}BTCモデル解析 / 平均確信度 ${meanScore.toFixed(2)}` };
+      } catch (btcErr) {
+        console.warn("BTC解析失敗、テンプレート方式へフォールバック:", btcErr);
+        setStatus(`解析中… ${detail}\n段階: 自前解析（BTC失敗のため）\nBTC失敗理由: ${btcErr?.message ?? btcErr}`, "loading");
+        const { bars, key, meanScore } = analyzeChords(monoIn, 22050, bpm);
+        if (!bars.length)
+          throw new Error(`コードが読み取れませんでした（${detail} / BTC失敗: ${btcErr?.message ?? btcErr}）`);
+        return { bars, info: `${label}自前解析（BTC失敗: ${btcErr?.message ?? btcErr}）/ キー推定 ${key} / 照合スコア ${meanScore.toFixed(2)}` };
       }
-    } catch (btcErr) {
-      console.warn("BTC解析失敗、テンプレート方式へフォールバック:", btcErr);
-      stage = "自前解析（BTC失敗のため）";
-      setStatus(`解析中… ${detail}\n段階: ${stage}\nBTC失敗理由: ${btcErr?.message ?? btcErr}`, "loading");
-      const { bars, key, meanScore } = analyzeChords(mono, 22050, bpm);
-      if (!bars.length)
-        throw new Error(`コードが読み取れませんでした（${detail} / BTC失敗: ${btcErr?.message ?? btcErr}）`);
-      if (await setSong(bars, bpm,
-        `${file.name}: 自前解析（BTC失敗: ${btcErr?.message ?? btcErr}）/ ${detail} / キー推定 ${key} / 照合スコア ${meanScore.toFixed(2)}`)) {
+    };
+    const barsText = (bars) => bars.map(([a, b]) => (a === b ? a : `${a} ${b}`)).join(" | ");
+
+    let result = null;
+    let demucsNote = "";
+    if ($("useDemucs").checked) {
+      try {
+        stage = "ステム分離（Demucs）";
+        setStatus(`解析中… ${detail}\n段階: ${stage}（初回はモデル約176MB取得）`, "loading");
+        // 44100Hz stereoへ変換（Demucsの前提）。解析範囲は先頭300秒まで
+        const off44 = new OfflineAudioContext(2, Math.ceil(useSec * 44100), 44100);
+        const src44 = off44.createBufferSource();
+        src44.buffer = buf;
+        src44.connect(off44.destination);
+        src44.start(0, 0, useSec);
+        const buf44 = await off44.startRendering();
+        const left = buf44.getChannelData(0);
+        const right = buf44.numberOfChannels > 1 ? buf44.getChannelData(1) : left;
+        const separated = await separateStems(left, right, (m) =>
+          setStatus(`${m}\n${detail}`, "loading"));
+        // 「その他＋ベース」を22050Hz monoへ（算術平均ダウンミックス）
+        const obL = separated.other[0], obR = separated.other[1];
+        const bsL = separated.bass[0], bsR = separated.bass[1];
+        const monoSep = new Float32Array(Math.floor(obL.length / 2));
+        for (let i = 0; i < monoSep.length; i++)
+          monoSep[i] = (obL[2*i] + bsL[2*i] + obR[2*i] + bsR[2*i] +
+                        obL[2*i+1] + bsL[2*i+1] + obR[2*i+1] + bsR[2*i+1]) / 4;
+        stage = "分離後BTC解析（その他＋ベース）";
+        const after = await runAnalysis(monoSep, "分離後（その他＋ベース）");
+        stage = "分離前BTC解析（比較用）";
+        const before = await runAnalysis(mono, "分離前");
+        result = after;
+        demucsNote = "ステム分離あり（その他＋ベースで解析）";
+        const cmp = $("compareBox");
+        cmp.style.display = "block";
+        cmp.innerHTML =
+          `<strong>分離前後の比較</strong>（採用は分離後）<br>` +
+          `分離前: ${barsText(before.bars)}<br>分離後: ${barsText(after.bars)}`;
+        if (await setSong(result.bars, bpm,
+          `${file.name}: ${result.info} / ${detail} / ${demucsNote}（外れることもあります）`)) {
+          setOriginalAudio(file, buf.duration);
+          setStems(separated);
+        }
+      } catch (demucsErr) {
+        console.warn("ステム分離失敗、分離なし解析へフォールバック:", demucsErr);
+        demucsNote = `ステム分離失敗のため分離なし解析（理由: ${demucsErr?.message ?? demucsErr}）`;
+        setStatus(`解析中… ${detail}\n${demucsNote}`, "loading");
+        result = null;
+      }
+    }
+    if (!result) {
+      stage = "BTCモデル解析";
+      result = await runAnalysis(mono, "");
+      if (await setSong(result.bars, bpm,
+        `${file.name}: ${result.info} / ${detail}${demucsNote ? ` / ${demucsNote}` : ""}（外れることもあります）`)) {
         setOriginalAudio(file, buf.duration);
       }
     }
