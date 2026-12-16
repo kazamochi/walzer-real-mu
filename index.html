@@ -129,6 +129,14 @@
 
 <button id="play">▶ 再生</button>
 <button id="stop" disabled>■ 停止</button>
+<div style="margin-top:1rem">
+  再生モード:
+  <label style="display:inline-block;margin:0 .8rem 0 .4rem"><input type="radio" name="playMode" value="accomp" checked> 伴奏再生（解析した進行を鳴らす）</label>
+  <label style="display:inline-block;margin:0"><input type="radio" name="playMode" value="original"> 元音源再生（元の曲を流して進行を追う）</label>
+</div>
+<p id="originalInfo" style="font-size:.9rem">元音源: なし（音声ファイルを解析すると、元の曲を流しながら進行を追えます）</p>
+<label>元音源のずれ調整（秒） <input id="offsetInput" type="number" step="0.1" min="-30" max="30" value="0" style="width:6rem;padding:.4rem">
+<small style="color:#aab3c5">+でチャート表示を進めます。イントロ等で小節頭がずれる時に合わせてください</small></label>
 <label>強度（intensity）: <span id="ival">0.70</span>（0.50以上で裏打ちスタブが入ります）<br>
 <input id="intensity" type="range" min="0" max="1" step="0.01" value="0.7"></label>
 
@@ -141,7 +149,8 @@
   各小節のコード直下が拍タイムライン（1〜4拍、白線＝いまの位置）／
   青＝いまのコード・拍、2・4拍目の黄＝裏打ちスネア／
   各拍右上の「裏」丸が紫に光る＝裏打ちスタブ（8分の裏、強度0.5以上）／
-  4拍目末尾の斜線ゾーン＝食い：ここで次小節のコードを先取り（次小節頭が黄に光る）
+  4拍目末尾の斜線ゾーン＝食い：ここで次小節のコードを先取り（次小節頭が黄に光る）／
+  小節カードをクリックするとその小節へ移動します（元音源／シンセ再生時）
 </p>
 
 <script type="module" src="./app-mu.js"></script>

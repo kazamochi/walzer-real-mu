@@ -1,0 +1,299 @@
+// Walzer試作のシンセ・フォールバック再生-mu
+//
+// 背景（2026-12-16）:
+//  mochiのChromeでは AudioWorklet addModule が6秒でタイムアウトし、
+//  本物エンジン（walzerjs）が起動しない。デフォルト曲は事前描画mp3で
+//  代替できたが、解析・取り込み後の進行にはmp3が無く、エラー表示で
+//  止まっていた。
+//  ここでは WebAudio の Oscillator + ノイズだけで、取り込んだ進行を
+//  その場で鳴らす簡易シンセ再生を用意する。食い（4拍目末尾で次コード
+//  先取り）・裏打ちスネア／スタブ・小節カード同期はエンジン版と同じ
+//  タイミングで再現する。音色は本物エンジンとは別物（簡易シンセ）。
+
+const ROOT_PC = {
+  C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5,
+  "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11,
+};
+
+// コードクオリティ → ルートからの半音インターバル
+// BTC語彙（""/m/dim/aug/m6/6/m7/maj7/7/dim7/m7b5/sus2/sus4）と
+// テキスト取り込み（add9/9/11/13/分数コード等）の両方をカバーする。
+const QUALITY_INTERVALS = {
+  "": [0, 4, 7], maj: [0, 4, 7], M: [0, 4, 7],
+  m: [0, 3, 7], min: [0, 3, 7],
+  dim: [0, 3, 6], aug: [0, 4, 8],
+  sus4: [0, 5, 7], sus: [0, 5, 7], sus2: [0, 2, 7],
+  "5": [0, 7],
+  "6": [0, 4, 7, 9], m6: [0, 3, 7, 9], "69": [0, 4, 7, 9, 14],
+  "7": [0, 4, 7, 10], maj7: [0, 4, 7, 11], M7: [0, 4, 7, 11],
+  m7: [0, 3, 7, 10], mmaj7: [0, 3, 7, 11], mM7: [0, 3, 7, 11],
+  dim7: [0, 3, 6, 9], m7b5: [0, 3, 6, 10], hdim7: [0, 3, 6, 10],
+  "7sus4": [0, 5, 7, 10],
+  add9: [0, 4, 7, 14], madd9: [0, 3, 7, 14],
+  "9": [0, 4, 7, 10, 14], maj9: [0, 4, 7, 11, 14], m9: [0, 3, 7, 10, 14],
+  "11": [0, 7, 10, 14, 17], m11: [0, 3, 7, 10, 14, 17],
+  "13": [0, 4, 7, 10, 14, 21],
+  "7b9": [0, 4, 7, 10, 13], "7#9": [0, 4, 7, 10, 15],
+  "7b5": [0, 4, 6, 10], "7#5": [0, 4, 8, 10],
+};
+
+// コード名 → { rootPc, intervals, bassPc }。休符（N.C.等）は null。
+// 未知のクオリティでも例外を投げず、三和音に寄せる。
+export function parseChordName(name) {
+  const s = String(name ?? "").trim();
+  if (!s || /^(n\.?c\.?|n|-|—|–)$/i.test(s)) return null;
+  const m = s.match(/^([A-G](?:#|b)?)(.*)$/);
+  if (!m) return null;
+  const rootPc = ROOT_PC[m[1]];
+  if (rootPc === undefined) return null;
+  let rest = m[2].replace(/\([^)]*\)/g, "").replace(/△7/g, "maj7").replace(/△/g, "");
+  let bassPc = rootPc;
+  const slash = rest.indexOf("/");
+  if (slash >= 0) {
+    const bassName = rest.slice(slash + 1).trim();
+    if (ROOT_PC[bassName] !== undefined) bassPc = ROOT_PC[bassName];
+    rest = rest.slice(0, slash);
+  }
+  const quality = rest.trim();
+  let intervals = QUALITY_INTERVALS[quality];
+  if (!intervals) {
+    // 未知クオリティ: m始まり（maj除く）はマイナー、それ以外はメジャー三和音
+    intervals = /^m(?!aj)/.test(quality) ? [0, 3, 7] : [0, 4, 7];
+  }
+  return { rootPc, intervals, bassPc };
+}
+
+const midiToFreq = (midi) => 440 * Math.pow(2, (midi - 69) / 12);
+
+// コード名 → 鳴らすMIDIノート配列（ルートを55〜66付近に置く）
+export function chordMidis(name) {
+  const p = parseChordName(name);
+  if (!p) return [];
+  let rootMidi = 55 + ((p.rootPc - 7 + 12) % 12); // G3=55 を下限に
+  const maxIv = Math.max(...p.intervals);
+  if (rootMidi + maxIv > 79) rootMidi -= 12;
+  return p.intervals.map((iv) => rootMidi + iv);
+}
+
+// コード名 → ベースのMIDIノート（分数コードは分母音）。休符は null。
+export function bassMidi(name) {
+  const p = parseChordName(name);
+  if (!p) return null;
+  let midi = 36 + p.bassPc; // C2=36
+  if (midi > 44) midi -= 12;
+  return midi;
+}
+
+// 1小節分のイベント列（拍単位）。エンジン版 makeSongFromBars と同じ配置:
+//  キーズ: コード区切り＋4拍目末尾（3.75拍）で次小節頭コードを食い
+//  ベース: 0 / 0.75 / 1.5 / 2 / 2.75拍、食いは3.75拍で次ルート
+//  ドラム: キック0・1.75・2.5 / 裏打ちスネア1・3・3.75 / ハット8分（3.5オープン）
+//  スタブ: 8分の裏 0.5・1.5・2.5（現コード）・3.5（次コード）※強度0.5以上で鳴らす
+export function barEvents(bars, barIdx) {
+  const n = bars.length;
+  const b = bars[((barIdx % n) + n) % n].length ? bars[((barIdx % n) + n) % n] : ["C"];
+  const next = bars[(((barIdx + 1) % n) + n) % n][0] ?? "C";
+  const ev = [];
+  const chordEv = (beat, chord, durBeats) => ev.push({ beat, type: "chord", chord, durBeats });
+
+  if (b.length >= 4) {
+    chordEv(0, b[0], 1); chordEv(1, b[1], 1); chordEv(2, b[2], 1); chordEv(3, b[3], 0.75);
+  } else if (b.length === 3) {
+    chordEv(0, b[0], 2); chordEv(2, b[1], 1); chordEv(3, b[2], 0.75);
+  } else if (b.length === 2) {
+    chordEv(0, b[0], 2); chordEv(2, b[1], 1.75);
+  } else {
+    chordEv(0, b[0], 2); chordEv(2, b[0], 1.75);
+  }
+  chordEv(3.75, next, 0.25); // 食い
+
+  const a = b[0];
+  const c = b[Math.min(1, b.length - 1)];
+  for (const [beat, chord] of [[0, a], [0.75, a], [1.5, a], [2, c], [2.75, c], [3.75, next]]) {
+    ev.push({ beat, type: "bass", chord, durBeats: 0.24 });
+  }
+  for (const beat of [0, 1.75, 2.5]) ev.push({ beat, type: "kick", durBeats: 0.25 });
+  for (const beat of [1, 3, 3.75]) ev.push({ beat, type: "snare", durBeats: 0.25 });
+  for (let i = 0; i < 8; i++) {
+    ev.push({ beat: i * 0.5, type: "hat", open: i === 7, durBeats: 0.25 });
+  }
+  for (const [beat, chord] of [[0.5, a], [1.5, a], [2.5, c], [3.5, next]]) {
+    ev.push({ beat, type: "stab", chord, durBeats: 0.2 });
+  }
+  return ev.sort((x, y) => x.beat - y.beat);
+}
+
+const INSTRUMENT_WAVE = {
+  keys: "triangle", piano: "triangle", pad: "sawtooth",
+  sawtooth: "sawtooth", square: "square", triangle: "triangle", sine: "sine",
+};
+
+// 簡易シンセ再生。getState: () => ({ bars, bpm, intensity, instrument })
+export function createSynthPlayer(ctx, getState) {
+  const master = ctx.createGain();
+  master.gain.value = 0.9;
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 2048;
+  master.connect(analyser);
+  analyser.connect(ctx.destination);
+
+  // ノイズバッファ（スネア／ハット用）
+  const noiseBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.5), ctx.sampleRate);
+  const nd = noiseBuf.getChannelData(0);
+  for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+
+  let timer = null;
+  let clock = null; // { ctxStart, posStart } posStart=ループ内位置でなく通算秒
+  let nextBarIdx = 0;
+  let nextBarTime = 0;
+  const active = new Set();
+
+  const secPerBeat = () => 60 / getState().bpm;
+  const secPerBar = () => secPerBeat() * 4;
+  const loopSec = () => secPerBar() * getState().bars.length;
+
+  function track(node) {
+    active.add(node);
+    node.onended = () => active.delete(node);
+  }
+
+  function envGain(t, peak, dur, attack = 0.01, sustainRatio = 0.55) {
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(peak, t + attack);
+    g.gain.exponentialRampToValueAtTime(Math.max(peak * sustainRatio, 0.0001), t + Math.min(dur * 0.7, dur));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    g.connect(master);
+    return g;
+  }
+
+  function chordVoice(chord, t, durSec, peak) {
+    const midis = chordMidis(chord);
+    if (!midis.length) return;
+    const { instrument } = getState();
+    const wave = INSTRUMENT_WAVE[instrument] ?? "triangle";
+    const attack = instrument === "pad" ? Math.min(0.25, durSec * 0.4) : 0.01;
+    let dest = envGain(t, peak, durSec, attack, instrument === "piano" ? 0.25 : 0.55);
+    if (wave === "sawtooth" || wave === "square") {
+      const f = ctx.createBiquadFilter();
+      f.type = "lowpass";
+      f.frequency.value = wave === "sawtooth" ? 2200 : 1600;
+      f.connect(dest);
+      dest = f;
+    }
+    for (const midi of midis) {
+      const osc = ctx.createOscillator();
+      osc.type = wave;
+      osc.frequency.value = midiToFreq(midi);
+      osc.connect(dest);
+      osc.start(t);
+      osc.stop(t + durSec + 0.05);
+      track(osc);
+    }
+  }
+
+  function bassVoice(chord, t, durSec) {
+    const midi = bassMidi(chord);
+    if (midi === null) return;
+    const osc = ctx.createOscillator();
+    osc.type = "triangle";
+    osc.frequency.value = midiToFreq(midi);
+    osc.connect(envGain(t, 0.32, durSec, 0.008, 0.4));
+    osc.start(t);
+    osc.stop(t + durSec + 0.05);
+    track(osc);
+  }
+
+  function kick(t) {
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(120, t);
+    osc.frequency.exponentialRampToValueAtTime(45, t + 0.11);
+    osc.connect(envGain(t, 0.55, 0.14, 0.003, 0.1));
+    osc.start(t);
+    osc.stop(t + 0.2);
+    track(osc);
+  }
+
+  function noise(t, dur, peak, filterType, freq) {
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuf;
+    const f = ctx.createBiquadFilter();
+    f.type = filterType;
+    f.frequency.value = freq;
+    src.connect(f);
+    f.connect(envGain(t, peak, dur, 0.002, 0.15));
+    src.start(t, Math.random() * 0.2);
+    src.stop(t + dur + 0.05);
+    track(src);
+  }
+
+  function scheduleBar(barIdx, barStartTime) {
+    const { bars, intensity } = getState();
+    const spb = secPerBeat();
+    const now = ctx.currentTime;
+    for (const e of barEvents(bars, barIdx)) {
+      const t = barStartTime + e.beat * spb;
+      if (t < now + 0.005) continue; // 途中再開で過去分は鳴らさない
+      const dur = Math.max(e.durBeats * spb, 0.06);
+      if (e.type === "chord") chordVoice(e.chord, t, dur, 0.11);
+      else if (e.type === "bass") bassVoice(e.chord, t, dur);
+      else if (e.type === "kick") kick(t);
+      else if (e.type === "snare") { noise(t, 0.13, 0.28, "bandpass", 1900); }
+      else if (e.type === "hat") noise(t, e.open ? 0.18 : 0.045, e.open ? 0.1 : 0.07, "highpass", 7500);
+      else if (e.type === "stab" && intensity >= 0.5) chordVoice(e.chord, t, dur, 0.06);
+    }
+  }
+
+  function tick() {
+    const ahead = ctx.currentTime + 0.15;
+    while (nextBarTime < ahead) {
+      scheduleBar(nextBarIdx, nextBarTime);
+      nextBarIdx += 1;
+      nextBarTime += secPerBar();
+    }
+  }
+
+  return {
+    analyser,
+    get playing() { return timer !== null; },
+    // fromTotalPos: 通算秒（ループ回数込み）。途中位置からでも再開できる。
+    start(fromTotalPos = 0) {
+      this.pauseNodes();
+      const spBar = secPerBar();
+      const barFloat = fromTotalPos / spBar;
+      const barIdx = Math.floor(barFloat);
+      const phase = barFloat - barIdx;
+      const ctxStart = ctx.currentTime + 0.06;
+      clock = { ctxStart, posStart: fromTotalPos };
+      scheduleBar(barIdx, ctxStart - phase * spBar);
+      nextBarIdx = barIdx + 1;
+      nextBarTime = ctxStart + (1 - phase) * spBar;
+      timer = setInterval(tick, 25);
+      tick();
+    },
+    pauseNodes() {
+      if (timer !== null) { clearInterval(timer); timer = null; }
+      for (const node of [...active]) {
+        try { node.stop(); } catch {}
+      }
+      active.clear();
+    },
+    // 停止して通算位置（秒）を返す。再開時にそのまま渡せる。
+    pause() {
+      const pos = this.totalPos();
+      this.pauseNodes();
+      clock = null;
+      return pos;
+    },
+    totalPos() {
+      if (!clock) return 0;
+      return clock.posStart + Math.max(0, ctx.currentTime - clock.ctxStart);
+    },
+    position() {
+      const total = this.totalPos();
+      const loop = loopSec();
+      return { pos: loop > 0 ? total % loop : 0, loops: loop > 0 ? Math.floor(total / loop) : 0 };
+    },
+  };
+}

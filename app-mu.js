@@ -19,6 +19,7 @@ import { Player } from "walzerjs";
 import { makeSong, makeSongFromBars, BPM, BEATS_PER_BAR, CHART } from "./song-mu.js";
 import { analyzeChords, estimateBpm, parseChordText, detectAudioCodec } from "./analyze-mu.js";
 import { analyzeBtc } from "./btc-mu.js";
+import { createSynthPlayer } from "./synth-mu.js";
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $("status");
@@ -97,8 +98,18 @@ let audioCtx = null;
 let loaded = false;
 let engineReady = false;
 let playing = false;
-let fallbackMode = false;
+let fallbackMode = null; // null | "mp3"（デフォルト曲の事前描画） | "synth"（簡易シンセ）
 let fallbackAudio = null;
+let synthPlayer = null;
+let synthPausedTotal = null; // シンセ一時停止位置（通算秒）
+let engineBroken = false; // addModule/load失敗を覚えて、毎回6秒待たない
+// 再生モード: "accomp"=伴奏再生（解析した進行を鳴らす）/ "original"=元音源再生（元の曲を流して進行を追う）
+let playMode = "accomp";
+let originalAudio = null; // 解析した元ファイルのAudio要素
+let originalUrl = null;
+let originalName = "";
+let originalPlaying = false;
+let originalOffset = 0; // 秒。+でチャート表示を進める（小節頭のずれ調整）
 let rafId = null;
 // position() は約42ms間隔で更新されるので、間を補間する
 let anchor = { pos: 0, at: 0 };
@@ -118,11 +129,81 @@ function withTimeout(promise, ms, label) {
   ]);
 }
 
+// フォールバック再生の開始（デフォルト曲=事前描画mp3 / 取り込んだ進行=簡易シンセ）
+// 解析後の進行にはmp3が無いので、WebAudioシンセでその場で鳴らす。
+async function startFallback(reason) {
+  try { player?.dispose(); } catch {}
+  player = null; loaded = false;
+  if (isDefaultSong) {
+    fallbackAudio ??= Object.assign(new Audio("./walzer-real-mu.mp3"), { loop: true });
+    await fallbackAudio.play();
+    fallbackMode = "mp3"; playing = true;
+    stopBtn.disabled = false;
+    $("meterLabel").textContent = "フォールバック再生中（事前描画mp3）のためレベルメーターは表示しません";
+    setStatus("▶ 再生中（フォールバックmp3）。このブラウザでは AudioWorklet 登録が完了しなかったため、本物のWalzerエンジンで事前に描画した同じ曲（2ループ入りmp3）を再生しています。コードチャートは同期します。強度スライダーは効きません（強度0.70で描画済み）。", "playing");
+  } else {
+    synthPlayer ??= createSynthPlayer(audioCtx, () => ({
+      bars: curBars, bpm: curBpm,
+      intensity: Number(slider.value), instrument: curInstrument,
+    }));
+    synthPlayer.start(synthPausedTotal ?? 0);
+    synthPausedTotal = null;
+    fallbackMode = "synth"; playing = true;
+    stopBtn.disabled = false;
+    $("meterLabel").textContent = "出力レベル（analyser）: 音が出ていればここが動きます";
+    setStatus(
+      `▶ 再生中（フォールバック・簡易シンセ / ${curBars.length}小節ループ / BPM${curBpm}）。` +
+        `このブラウザでは AudioWorklet 登録が完了しなかったため、本物エンジンではなく` +
+        `WebAudioの簡易シンセで取り込んだ進行を鳴らしています。食い・裏打ち・コードチャート同期は同じタイミングです。` +
+        `強度スライダー（0.50以上で裏打ちスタブ）も効きます。` +
+        (reason ? `\nエンジン失敗理由: ${reason}` : ""),
+      "playing",
+    );
+  }
+  startVisuals();
+}
+
 playBtn.addEventListener("click", async () => {
   playBtn.disabled = true;
-  if (fallbackMode && fallbackAudio) {
+  // 元音源モード: 解析した元の曲を再生し、チャートを再生位置に同期する
+  if (playMode === "original") {
+    if (!originalAudio) {
+      setStatus("✕ 元音源がありません。先に音声ファイルを解析してください（解析した元の曲を再生しながらコード進行を追えます）。", "error");
+      playBtn.disabled = false;
+      return;
+    }
+    try {
+      if (originalAudio.ended ||
+          (originalAudio.duration && originalAudio.currentTime >= originalAudio.duration - 0.05)) {
+        originalAudio.currentTime = 0;
+      }
+      await originalAudio.play();
+      originalPlaying = true; playing = true; stopBtn.disabled = false;
+      $("meterLabel").textContent = "元音源再生中（レベルメーターは表示しません）";
+      setStatus(
+        `▶ 元音源再生中: ${originalName}（推定BPM${curBpm} / ${curBars.length}小節分のチャートが同期します）。\n` +
+          `小節頭がずれる場合は下の「ずれ調整」で合わせてください。BPM推定が外れていると後半ほどずれます（BPM欄でも調整可）。`,
+        "playing",
+      );
+      startVisuals();
+    } catch (err) {
+      setStatus(`✕ 元音源を再生できませんでした: ${err?.message ?? err}`, "error");
+      playBtn.disabled = false;
+    }
+    return;
+  }
+  // フォールバックの一時停止からの再開
+  if (fallbackMode === "mp3" && fallbackAudio && isDefaultSong) {
     await fallbackAudio.play(); playing = true; stopBtn.disabled = false;
     setStatus("▶ 再生中（フォールバックmp3）。", "playing"); startVisuals(); return;
+  }
+  if (fallbackMode === "synth" && synthPlayer && synthPausedTotal !== null) {
+    await audioCtx?.resume().catch(() => {});
+    synthPlayer.start(synthPausedTotal);
+    synthPausedTotal = null;
+    playing = true; stopBtn.disabled = false;
+    setStatus(`▶ 再生中（フォールバック・簡易シンセ / ${curBars.length}小節ループ / BPM${curBpm}）。`, "playing");
+    startVisuals(); return;
   }
   try {
     // 1) クリック直後（ユーザー操作の文脈内）に AudioContext を起こす
@@ -140,6 +221,13 @@ playBtn.addEventListener("click", async () => {
         "error",
       );
       playBtn.disabled = false;
+      return;
+    }
+
+    // エンジンが一度失敗したら、毎回タイムアウトを待たず即フォールバック
+    // （エンジンを再試行したい場合はページを再読み込み）
+    if (engineBroken) {
+      await startFallback(null);
       return;
     }
 
@@ -214,18 +302,23 @@ playBtn.addEventListener("click", async () => {
     startVisuals();
   } catch (err) {
     console.error(err);
-    // AudioWorklet が使えない環境では、本物エンジンで事前描画した
-    // 同じ曲の mp3 に切り替える（チャート表示はそのまま同期）。
-    if (isDefaultSong && /AudioWorklet|エンジン読み込み/.test(String(err?.message ?? err))) {
-      try { player?.dispose(); } catch {}
-      player = null; loaded = false;
-      fallbackAudio ??= Object.assign(new Audio("./walzer-real-mu.mp3"), { loop: true });
-      await fallbackAudio.play();
-      fallbackMode = true; playing = true;
-      stopBtn.disabled = false;
-      $("meterLabel").textContent = "フォールバック再生中（事前描画mp3）のためレベルメーターは表示しません";
-      setStatus("▶ 再生中（フォールバック）。このブラウザでは AudioWorklet 登録が完了しなかったため、本物のWalzerエンジンで事前に描画した同じ曲（2ループ入りmp3）を再生しています。コードチャートは同期します。強度スライダーは効きません（強度0.70で描画済み）。", "playing");
-      startVisuals();
+    // AudioWorklet が使えない環境ではエラーで止めずフォールバック再生へ。
+    // デフォルト曲=事前描画mp3、取り込んだ進行=簡易シンセ（startFallback）。
+    if (/AudioWorklet|エンジン読み込み|WASM/.test(String(err?.message ?? err))) {
+      engineBroken = true;
+      try {
+        await startFallback(String(err?.message ?? err));
+      } catch (fbErr) {
+        console.error(fbErr);
+        playing = false;
+        stopVisuals();
+        setStatus(
+          `✕ フォールバック再生も失敗しました: ${fbErr?.message ?? fbErr}\n` +
+            `エンジン失敗理由: ${err?.message ?? err}`,
+          "error",
+        );
+        playBtn.disabled = false;
+      }
       return;
     }
     // 固まった Player は捨てて、次回クリックで作り直せるようにする
@@ -244,11 +337,24 @@ playBtn.addEventListener("click", async () => {
   }
 });
 
-stopBtn.addEventListener("click", async () => {
-  if (fallbackMode && fallbackAudio) fallbackAudio.pause();
-  else if (player) await player.pause();
+// いま鳴っているものを止める（再開位置は各方式で保持）
+async function pauseCurrent() {
+  if (originalPlaying && originalAudio) {
+    originalAudio.pause();
+    originalPlaying = false;
+  } else if (fallbackMode === "synth" && synthPlayer && playing) {
+    synthPausedTotal = synthPlayer.pause();
+  } else if (fallbackMode === "mp3" && fallbackAudio) {
+    fallbackAudio.pause();
+  } else if (player && playing) {
+    await player.pause();
+  }
   playing = false;
   stopVisuals();
+}
+
+stopBtn.addEventListener("click", async () => {
+  await pauseCurrent();
   setStatus("■ 停止中。「▶ 再生」で続きから再開します。");
   playBtn.disabled = false;
   stopBtn.disabled = true;
@@ -259,60 +365,86 @@ const meterData = new Uint8Array(2048);
 
 const stabArmed = () => Number(slider.value) >= 0.5;
 
-function draw() {
-  if (!playing || (!player && !fallbackMode)) return;
+function drawMeter(analyser) {
+  if (!analyser) return;
+  analyser.getByteTimeDomainData(meterData);
+  let sum = 0;
+  for (let i = 0; i < meterData.length; i++) {
+    const v = (meterData[i] - 128) / 128;
+    sum += v * v;
+  }
+  const rms = Math.sqrt(sum / meterData.length);
+  meterEl.style.width = `${Math.min(100, rms * 220)}%`;
+}
 
-  if (fallbackMode && fallbackAudio) {
-    const t = fallbackAudio.currentTime;
-    drawAt(t % loopSec(), Math.floor(t / loopSec()));
+function draw() {
+  if (!playing) return;
+
+  // 元音源: 再生位置＋ずれ調整をそのまま小節位置にする（ループしない）
+  if (originalPlaying && originalAudio) {
+    drawAt(Math.max(0, originalAudio.currentTime + originalOffset), false);
     rafId = requestAnimationFrame(draw);
     return;
   }
+  if (fallbackMode === "mp3" && fallbackAudio) {
+    drawAt(fallbackAudio.currentTime, true);
+    rafId = requestAnimationFrame(draw);
+    return;
+  }
+  if (fallbackMode === "synth" && synthPlayer) {
+    drawAt(synthPlayer.totalPos(), true);
+    drawMeter(synthPlayer.analyser);
+    rafId = requestAnimationFrame(draw);
+    return;
+  }
+  if (!player) return;
   // 位置: エンジン報告値をアンカーに補間
   const reported = player.position();
   const now = performance.now();
   if (Math.abs(reported - anchor.pos) > 0.001) anchor = { pos: reported, at: now };
   let pos = anchor.pos + (now - anchor.at) / 1000;
   if (pos >= loopSec()) pos %= loopSec();
-  drawAt(pos, player.loops());
-  // 出力レベルメーター（音が出ている証拠）
-  const analyser = player.analyser();
-  if (analyser) {
-    analyser.getByteTimeDomainData(meterData);
-    let sum = 0;
-    for (let i = 0; i < meterData.length; i++) {
-      const v = (meterData[i] - 128) / 128;
-      sum += v * v;
-    }
-    const rms = Math.sqrt(sum / meterData.length);
-    meterEl.style.width = `${Math.min(100, rms * 220)}%`;
-  }
+  drawAt(player.loops() * loopSec() + pos, true);
+  drawMeter(player.analyser());
   rafId = requestAnimationFrame(draw);
 }
 
-function drawAt(pos, loops) {
-
-  const barFloat = pos / secPerBar();
-  const barIdx = Math.floor(barFloat) % curBars.length;
-  const barPhase = barFloat - Math.floor(barFloat); // 0..1（小節内）
+// totalPos: 通算秒。wrap=true はループ再生（伴奏）、false は元音源（範囲外あり）
+function drawAt(totalPos, wrap) {
+  const n = curBars.length;
+  const barFloat = totalPos / secPerBar();
+  const absBar = Math.floor(barFloat);
+  const barPhase = barFloat - absBar; // 0..1（小節内）
   const beatFloat = barPhase * BEATS_PER_BAR;
   const beatIdx = Math.floor(beatFloat);
   const kui = barPhase >= KUI_AT - 1e-4;
+  const inRange = wrap || absBar < n;
+  const barIdx = wrap ? ((absBar % n) + n) % n : absBar;
+  const loops = wrap ? Math.floor(absBar / n) : 0;
+  const dispSec = wrap ? totalPos % loopSec() : totalPos;
 
-  counterEl.innerHTML =
-    `小節 ${barIdx + 1} / ${curBars.length}　拍 ${beatIdx + 1}` +
-    (kui ? ` <small>↪ 食い！次コード先取り中</small>` : "") +
-    ` <small>ループ ${loops + 1}回目 / ${pos.toFixed(1)}秒</small>`;
+  if (inRange) {
+    counterEl.innerHTML =
+      `小節 ${barIdx + 1} / ${n}　拍 ${beatIdx + 1}` +
+      (kui ? ` <small>↪ 食い！次コード先取り中</small>` : "") +
+      (wrap
+        ? ` <small>ループ ${loops + 1}回目 / ${dispSec.toFixed(1)}秒</small>`
+        : ` <small>元音源 ${dispSec.toFixed(1)}秒</small>`);
+  } else {
+    counterEl.innerHTML =
+      `小節 ${absBar + 1} / ${n}　拍 ${beatIdx + 1}` +
+      ` <small>チャート範囲外（解析は${n}小節まで）/ 元音源 ${dispSec.toFixed(1)}秒</small>`;
+  }
 
   const armed = stabArmed();
   barEls.forEach((e, i) => {
-    const isNow = i === barIdx;
+    const isNow = inRange && i === barIdx;
     e.bar.classList.toggle("now", isNow);
     e.progress.style.width = isNow ? `${barPhase * 100}%` : "0%";
     e.playhead.style.left = `${barPhase * 100}%`;
     e.kuiBanner.classList.toggle("flash", isNow && kui);
-    if (isNow && kui) e.kuiBanner.textContent = `↪ ここで食ってる！ ${curBars[(barIdx + 1) % curBars.length][0]} を先取り中`;
-    else e.kuiBanner.textContent = `↪ 4拍目末尾で食って ${curBars[(i + 1) % curBars.length][0]} へ`;
+    if (isNow && kui) e.kuiBanner.textContent = `↪ ここで食ってる！ ${curBars[(barIdx + 1) % n][0]} を先取り中`;
+    else e.kuiBanner.textContent = `↪ 4拍目末尾で食って ${curBars[(i + 1) % n][0]} へ`;
     e.kuiZone.classList.toggle("on", isNow && kui);
     e.cells.forEach((cell, beat) => {
       cell.classList.toggle("on", isNow && beat === beatIdx);
@@ -323,7 +455,8 @@ function drawAt(pos, loops) {
     e.chords.forEach((c, half) => {
       const active = isNow && !kui && (half === 0 ? barPhase < 0.5 : barPhase >= 0.5);
       c.classList.toggle("now", active);
-      const kuiTarget = kui && i === (barIdx + 1) % curBars.length && half === 0;
+      const nextIdx = wrap ? (barIdx + 1) % n : barIdx + 1;
+      const kuiTarget = kui && inRange && i === nextIdx && half === 0;
       c.classList.toggle("kui", kuiTarget);
     });
   });
@@ -340,22 +473,100 @@ function stopVisuals() {
 }
 
 
+// ---------- 元音源（解析した元の曲） ----------
+function clearOriginalAudio() {
+  if (originalAudio) originalAudio.pause();
+  if (originalUrl) URL.revokeObjectURL(originalUrl);
+  originalAudio = null; originalUrl = null; originalName = "";
+  originalPlaying = false;
+  $("originalInfo").textContent = "元音源: なし（音声ファイルを解析すると、元の曲を流しながら進行を追えます）";
+}
+function setOriginalAudio(file, durationSec) {
+  clearOriginalAudio();
+  originalUrl = URL.createObjectURL(file);
+  originalAudio = new Audio(originalUrl);
+  originalName = file.name;
+  originalAudio.addEventListener("ended", () => {
+    if (!originalPlaying) return;
+    originalPlaying = false; playing = false;
+    stopVisuals();
+    playBtn.disabled = false; stopBtn.disabled = true;
+    setStatus("■ 元音源の再生が終わりました。「▶ 再生」で最初から流せます。");
+  });
+  $("originalInfo").textContent =
+    `元音源: ${file.name}（${durationSec.toFixed(1)}秒）。再生モードを「元音源再生」にすると、元の曲に合わせてチャートが進みます。`;
+}
+
+// 再生モード切替（伴奏 ⇄ 元音源）。再生中なら止めてから切り替える。
+document.querySelectorAll('input[name="playMode"]').forEach((radio) => {
+  radio.addEventListener("change", async (e) => {
+    if (!e.target.checked) return;
+    const wasPlaying = playing;
+    if (playing) await pauseCurrent();
+    playMode = e.target.value;
+    playBtn.disabled = false; stopBtn.disabled = true;
+    setStatus(
+      playMode === "original"
+        ? (originalAudio
+            ? `元音源モード: ${originalName} を流しながらコード進行を追います。「▶ 再生」を押してください。`
+            : "元音源モード: まだ元音源がありません。先に音声ファイルを解析してください。")
+        : "伴奏モード: 解析したコード進行を鳴らします。「▶ 再生」を押してください。" +
+            (wasPlaying ? "（切替のため停止しました）" : ""),
+    );
+  });
+});
+$("offsetInput").addEventListener("input", (e) => {
+  originalOffset = Number(e.target.value) || 0;
+});
+
+// 小節カードをクリックでその小節へ移動（元音源／シンセ）
+chartEl.addEventListener("click", (e) => {
+  const barEl = e.target.closest(".bar");
+  if (!barEl) return;
+  const idx = barEls.findIndex((x) => x.bar === barEl);
+  if (idx < 0) return;
+  const targetPos = idx * secPerBar();
+  if (playMode === "original" && originalAudio) {
+    originalAudio.currentTime = Math.max(0, targetPos - originalOffset);
+    if (!playing) drawAt(Math.max(0, originalAudio.currentTime + originalOffset), false);
+  } else if (fallbackMode === "synth" && synthPlayer) {
+    if (playing) synthPlayer.start(targetPos);
+    else { synthPausedTotal = targetPos; drawAt(targetPos, true); }
+  }
+});
+
 // ---------- 取り込み ----------
 async function setSong(bars, bpm, info) {
-  if (!bars.length) { setStatus("✕ コードが読み取れませんでした。", "error"); return; }
-  if (playing) stopBtn.click();
+  if (!bars.length) { setStatus("✕ コードが読み取れませんでした。", "error"); return false; }
+  if (playing) await pauseCurrent();
   curBars = bars; curBpm = bpm; isDefaultSong = false;
   $("bpmInput").value = bpm;
   $("songInfo").textContent = info;
   loaded = false; anchor = { pos: 0, at: 0 };
+  synthPausedTotal = null;
+  if (fallbackMode === "mp3") fallbackMode = null; // mp3はデフォルト曲専用
   buildChart();
-  setStatus(`取り込み完了: ${bars.length}小節 / BPM${bpm}。「▶ 再生」で鳴らします。`);
+  setStatus(`取り込み完了: ${bars.length}小節 / BPM${bpm}。「▶ 再生」で鳴らします（元音源モードなら元の曲で追えます）。`);
+  return true;
 }
-$("importTextBtn").addEventListener("click", () => {
+$("importTextBtn").addEventListener("click", async () => {
   const bars = parseChordText($("chordText").value);
-  setSong(bars, Number($("bpmInput").value) || 112, `テキスト取り込み: ${bars.length}小節`);
+  if (await setSong(bars, Number($("bpmInput").value) || 112, `テキスト取り込み: ${bars.length}小節`)) {
+    clearOriginalAudio(); // テキスト取り込みには元音源が無い
+  }
 });
-$("bpmInput").addEventListener("change", () => { curBpm = Number($("bpmInput").value) || 112; loaded = false; });
+$("bpmInput").addEventListener("change", () => {
+  const newBpm = Number($("bpmInput").value) || 112;
+  // シンセ再生中は小節位置を保ったまま新しいBPMで再開
+  if (fallbackMode === "synth" && synthPlayer && playing) {
+    const barFloat = synthPlayer.totalPos() / secPerBar();
+    curBpm = newBpm;
+    synthPlayer.start(barFloat * secPerBar());
+  } else {
+    curBpm = newBpm;
+  }
+  loaded = false;
+});
 $("instrument").addEventListener("change", (e) => { curInstrument = e.target.value; loaded = false; });
 $("audioFile").addEventListener("change", async (e) => {
   const file = e.target.files[0];
@@ -426,8 +637,10 @@ $("audioFile").addEventListener("change", async (e) => {
       const { bars, meanScore } = await analyzeBtc(mono, bpm, (m) =>
         setStatus(`${m}\n${detail}`, "loading"));
       if (!bars.length) throw new Error(`BTC解析で小節が0件（長さ${buf.duration.toFixed(1)}秒, BPM${bpm}）`);
-      await setSong(bars, bpm,
-        `${file.name}: BTCモデル解析 / ${detail} / 平均確信度 ${meanScore.toFixed(2)}（外れることもあります）`);
+      if (await setSong(bars, bpm,
+        `${file.name}: BTCモデル解析 / ${detail} / 平均確信度 ${meanScore.toFixed(2)}（外れることもあります）`)) {
+        setOriginalAudio(file, buf.duration);
+      }
     } catch (btcErr) {
       console.warn("BTC解析失敗、テンプレート方式へフォールバック:", btcErr);
       stage = "自前解析（BTC失敗のため）";
@@ -435,8 +648,10 @@ $("audioFile").addEventListener("change", async (e) => {
       const { bars, key, meanScore } = analyzeChords(mono, 22050, bpm);
       if (!bars.length)
         throw new Error(`コードが読み取れませんでした（${detail} / BTC失敗: ${btcErr?.message ?? btcErr}）`);
-      await setSong(bars, bpm,
-        `${file.name}: 自前解析（BTC失敗: ${btcErr?.message ?? btcErr}）/ ${detail} / キー推定 ${key} / 照合スコア ${meanScore.toFixed(2)}`);
+      if (await setSong(bars, bpm,
+        `${file.name}: 自前解析（BTC失敗: ${btcErr?.message ?? btcErr}）/ ${detail} / キー推定 ${key} / 照合スコア ${meanScore.toFixed(2)}`)) {
+        setOriginalAudio(file, buf.duration);
+      }
     }
   } catch (err) {
     console.error(err);
