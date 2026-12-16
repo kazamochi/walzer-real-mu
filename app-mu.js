@@ -21,6 +21,7 @@ import { analyzeChords, estimateBpm, parseChordText, detectAudioCodec } from "./
 import { analyzeBtc } from "./btc-mu.js";
 import { createSynthPlayer } from "./synth-mu.js";
 import { separateStems, STEM_NAMES, STEM_LABELS } from "./demucs-mu.js";
+import { audibleStems, encodeWavPcm16, mixStems } from "./stem-tools-mu.js";
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $("status");
@@ -117,10 +118,12 @@ let originalName = "";
 let originalPlaying = false;
 let originalOffset = 0; // 秒。+でチャート表示を進める（小節頭のずれ調整）
 let rafId = null;
-// Demucsステム（分離できた場合のみ）。元音源モードでミュート切替しながら再生する
+// Demucsステム（分離できた場合のみ）。ソロ/ミュートで個別に聴ける
 let stemBuffers = null, stemGains = null, stemSources = null, stemDurSec = 0;
 let stemPlaying = false, stemOffset = 0, stemStartedAt = 0;
 const stemMuted = new Set();
+const stemSolo = new Set();
+let stemRowEls = {}; // name -> {row, soloBtn, muteBtn}
 // position() は約42ms間隔で更新されるので、間を補間する
 let anchor = { pos: 0, at: 0 };
 
@@ -189,7 +192,7 @@ playBtn.addEventListener("click", async () => {
         $("meterLabel").textContent = "ステム再生中（レベルメーターは表示しません）";
         setStatus(
           `▶ ステム再生中: ${originalName}（推定BPM${curBpm} / ${curBars.length}小節分のチャートが同期します）。\n` +
-            `上のステムのチェックでミュート切替できます。小節頭がずれる場合は「ずれ調整」で合わせてください。`,
+            `上のステムのソロ／ミュートで個別に聴けます。小節頭がずれる場合は「ずれ調整」で合わせてください。`,
           "playing",
         );
         startVisuals();
@@ -606,7 +609,8 @@ chartEl.addEventListener("click", (e) => {
 function clearStems() {
   stopStemSources();
   stemBuffers = null; stemGains = null; stemDurSec = 0;
-  stemPlaying = false; stemOffset = 0; stemMuted.clear();
+  stemPlaying = false; stemOffset = 0; stemMuted.clear(); stemSolo.clear();
+  stemRowEls = {};
   $("stemBox").style.display = "none";
 }
 function stopStemSources() {
@@ -661,24 +665,156 @@ function setStems(newStems) {
     g.connect(audioCtx.destination);
     stemGains[name] = g;
   }
-  const box = $("stemToggles");
+  const box = $("stemRows");
   box.innerHTML = "";
+  stemRowEls = {};
   for (const name of STEM_NAMES) {
-    const label = document.createElement("label");
-    label.style.cssText = "display:inline-block;margin:0 1rem .3rem 0";
-    const cb = document.createElement("input");
-    cb.type = "checkbox"; cb.checked = true;
-    cb.addEventListener("change", () => {
-      if (cb.checked) stemMuted.delete(name); else stemMuted.add(name);
-      if (stemGains?.[name]) stemGains[name].gain.value = cb.checked ? 1 : 0;
+    const row = document.createElement("div");
+    row.className = "stemRow";
+    const nameEl = document.createElement("span");
+    nameEl.className = "stemName";
+    nameEl.textContent = STEM_LABELS[name];
+    const listenBtn = document.createElement("button");
+    listenBtn.type = "button"; listenBtn.className = "stemBtn listen";
+    listenBtn.textContent = "▶聴く";
+    listenBtn.title = `${STEM_LABELS[name]}だけをすぐ再生`;
+    listenBtn.addEventListener("click", () => playStemSolo(name));
+    const soloBtn = document.createElement("button");
+    soloBtn.type = "button"; soloBtn.className = "stemBtn";
+    soloBtn.textContent = "ソロ";
+    soloBtn.setAttribute("aria-pressed", "false");
+    soloBtn.addEventListener("click", () => {
+      if (stemSolo.has(name)) stemSolo.delete(name);
+      else { stemSolo.add(name); stemMuted.delete(name); }
+      applyStemGains();
     });
-    label.append(cb, ` ${STEM_LABELS[name]}`);
-    box.appendChild(label);
+    const muteBtn = document.createElement("button");
+    muteBtn.type = "button"; muteBtn.className = "stemBtn";
+    muteBtn.textContent = "ミュート";
+    muteBtn.setAttribute("aria-pressed", "false");
+    muteBtn.addEventListener("click", () => {
+      if (stemMuted.has(name)) stemMuted.delete(name);
+      else { stemMuted.add(name); stemSolo.delete(name); }
+      applyStemGains();
+    });
+    const dlBtn = document.createElement("button");
+    dlBtn.type = "button"; dlBtn.className = "stemBtn";
+    dlBtn.textContent = "WAV保存";
+    dlBtn.title = `${STEM_LABELS[name]}だけをWAVで保存`;
+    dlBtn.addEventListener("click", () => downloadStemWav(name));
+    row.append(nameEl, listenBtn, soloBtn, muteBtn, dlBtn);
+    box.appendChild(row);
+    stemRowEls[name] = { row, soloBtn, muteBtn };
   }
   $("stemBox").style.display = "block";
+  applyStemGains();
   // newStems の配列はAudioBufferへコピー済み。呼び出し側の参照が切れれば解放される
   // （曲全体分を配列とAudioBufferの両方で持たない）。
 }
+
+// ソロ/ミュート判定をゲインとボタン表示に反映する
+function applyStemGains() {
+  const audible = new Set(audibleStems(STEM_NAMES, stemMuted, stemSolo));
+  for (const name of STEM_NAMES) {
+    const on = audible.has(name);
+    if (stemGains?.[name] && audioCtx) {
+      const g = stemGains[name].gain;
+      g.cancelScheduledValues(audioCtx.currentTime);
+      g.setTargetAtTime(on ? 1 : 0, audioCtx.currentTime, 0.01);
+    }
+    const els = stemRowEls[name];
+    if (els) {
+      els.row.classList.toggle("silent", !on);
+      els.soloBtn.classList.toggle("soloOn", stemSolo.has(name));
+      els.soloBtn.setAttribute("aria-pressed", String(stemSolo.has(name)));
+      els.muteBtn.classList.toggle("muteOn", stemMuted.has(name));
+      els.muteBtn.setAttribute("aria-pressed", String(stemMuted.has(name)));
+    }
+  }
+}
+
+// 解析後すぐステムを聴く。soloName指定時はそのステムだけ、nullは全ステム。
+// 伴奏再生中なら止めて元音源モードへ切り替える。ステム再生中なら
+// 位置はそのままでソロ切替だけ行う。
+async function playStemSolo(soloName) {
+  if (!stemBuffers) return;
+  stemSolo.clear();
+  if (soloName) { stemSolo.add(soloName); stemMuted.delete(soloName); }
+  else stemMuted.clear();
+  applyStemGains();
+  if (stemPlaying) {
+    setStatus(
+      soloName
+        ? `▶ ${STEM_LABELS[soloName]}だけ再生中: ${originalName}`
+        : `▶ 全ステム再生中: ${originalName}`,
+      "playing",
+    );
+    return;
+  }
+  if (playing) await pauseCurrent();
+  playMode = "original";
+  document.querySelectorAll('input[name="playMode"]').forEach((r) => {
+    r.checked = r.value === "original";
+  });
+  try {
+    await playStems();
+    originalPlaying = true; playing = true;
+    playBtn.disabled = true; stopBtn.disabled = false;
+    $("meterLabel").textContent = "ステム再生中（レベルメーターは表示しません）";
+    setStatus(
+      (soloName
+        ? `▶ ${STEM_LABELS[soloName]}だけ再生中: ${originalName}\n`
+        : `▶ 全ステム再生中: ${originalName}\n`) +
+        `ソロ／ミュートで切り替えられます（推定BPM${curBpm} / ${curBars.length}小節分のチャートが同期します）。`,
+      "playing",
+    );
+    startVisuals();
+  } catch (err) {
+    setStatus(`✕ ステムを再生できませんでした: ${err?.message ?? err}`, "error");
+    playBtn.disabled = false;
+  }
+}
+
+function stemFileBase() {
+  const base = (originalName || "stem").replace(/\.[^.]+$/, "");
+  return base || "stem";
+}
+function downloadWav(channels, filename) {
+  const wav = encodeWavPcm16(channels, 44100);
+  const url = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+function downloadStemWav(name) {
+  if (!stemBuffers?.[name]) return;
+  const buf = stemBuffers[name];
+  downloadWav(
+    [buf.getChannelData(0), buf.getChannelData(1)],
+    `${stemFileBase()}_${name}-mu.wav`,
+  );
+  setStatus(`${STEM_LABELS[name]}をWAV保存しました: ${stemFileBase()}_${name}-mu.wav`);
+}
+$("stemPlayAllBtn").addEventListener("click", () => playStemSolo(null));
+$("stemMixDownloadBtn").addEventListener("click", () => {
+  if (!stemBuffers) return;
+  const audible = audibleStems(STEM_NAMES, stemMuted, stemSolo);
+  if (!audible.length) {
+    setStatus("✕ 鳴るステムがありません。ソロ／ミュートを見直してください。", "error");
+    return;
+  }
+  const pairs = audible.map((name) => [
+    stemBuffers[name].getChannelData(0),
+    stemBuffers[name].getChannelData(1),
+  ]);
+  downloadWav(mixStems(pairs), `${stemFileBase()}_mix-mu.wav`);
+  setStatus(
+    `いま鳴る組み合わせ（${audible.map((n) => STEM_LABELS[n]).join("＋")}）をWAV保存しました: ${stemFileBase()}_mix-mu.wav`,
+  );
+});
 
 // ---------- 取り込み ----------
 async function setSong(bars, bpm, info) {

@@ -199,3 +199,16 @@ python3 -m http.server 8765
 - 検証（test-long-mu.mjs新規）: 271.4秒・BPM91の合成進行（Am7-Dm7-G7-Cmaj7半小節交代）で、自前解析103小節（ルート一致206/206、約1.7秒）、BTC側CQT抽出2932フレーム約11秒（Node、進捗表示あり）、framesToBars 103小節、decodeFrames約6ms、103小節のWalzerコンパイル警告なし（271.6秒）。node --check全ファイル、test-synth-mu.mjs、compile-check-mu.mjs、test-analyze-mu.mjs通過。
 - 未確認: ブラウザ実機での一曲通し解析（Demucs 47チャンク級の所要時間・メモリ・WebGPU/WASM）、実曲精度、音、自動スクロールの見え方。長い曲ほど時間とメモリを使う（画面にも明記）。
 - GitHub Pages反映対象: index.html / app-mu.js / btc-mu.js / analyze-mu.js / demucs-mu.js / README-mu.md。
+
+## ステム個別試聴・WAV保存（2026-12-16）
+- mochi「これさ、げんきょくの抜いたバージョンも各自聴けるようにできない？」。
+- 既存のチェックボックス式ミュートUIを廃止し、ステム行UIに一本化（index.html stemBox / app-mu.js setStems）:
+  - 各ステム（ドラム/ベース/その他（伴奏）/ボーカル）に「▶聴く」「ソロ」「ミュート」「WAV保存」。
+  - 「▶聴く」: 解析後すぐそのステムだけ再生。伴奏再生中なら止めて元音源モードへ自動切替。ステム再生中は位置そのままでソロ切替だけ。
+  - ソロ＝そのステムだけ（複数可）、ミュート＝そのステムを消す。ソロを付けるとそのステムのミュートは外れ、ミュートを付けるとソロは外れる（無音で迷わないため）。再生中にも切替可（ゲインを10msで滑らかに切替）。鳴っていないステム行は名前が薄くなる。
+  - 「▶ 全ステム再生」でソロ/ミュートを解除して全部再生。
+  - WAV保存: 各ステム単体と「いま鳴る組み合わせ」（例: ボーカルミュート＝カラオケ版）のミックスを保存可。16bit/44.1kHzステレオ、ファイル名は `<元ファイル名>_<stem>-mu.wav` / `<元ファイル名>_mix-mu.wav`。271秒で約48MB。
+- 純粋関数は stem-tools-mu.js（新規）に分離: audibleStems（ソロ/ミュート判定）/ encodeWavPcm16 / mixStems。
+- 検証（test-stem-tools-mu.mjs新規）: 判定5パターン、WAVヘッダ（RIFF/PCM/2ch/44100/16bit/data長）とサンプル変換・クリップ、ミックス加算を確認。生成WAVをPython標準waveモジュールでも読み取り確認（2ch/16bit/44100Hz/44100フレーム）。node --check全ファイル、test-synth-mu.mjs、test-analyze-mu.mjs、compile-check-mu.mjs通過。旧stemToggles参照が残っていないことも確認。
+- 未確認: ブラウザ実機でのソロ/ミュート切替の音、▶聴くの即時再生、WAVダウンロードの実挙動。
+- GitHub Pages反映対象: index.html / app-mu.js / stem-tools-mu.js（新規）/ README-mu.md。

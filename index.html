@@ -102,6 +102,17 @@
   /* 小節内の進行バー */
   .barProgress { position: absolute; left: 0; bottom: 0; height: 5px; width: 0%; background: #4f7cff; }
   .legend { color: #6b768c; font-size: .85rem; margin-top: .7rem; line-height: 1.6; }
+
+  /* ステム個別試聴（ソロ/ミュート/すぐ聴く/WAV保存） */
+  .stemRow { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; padding: .4rem 0; border-top: 1px solid #333a4a; }
+  .stemRow:first-child { border-top: 0; }
+  .stemRow .stemName { min-width: 8.5rem; font-weight: 700; }
+  .stemRow.silent .stemName { color: #6b768c; }
+  .stemBtn { font-size: .9rem; padding: .4rem .8rem; background: #333a4a; color: #e8eaf0; }
+  .stemBtn.soloOn { background: #b58900; color: #fff; }
+  .stemBtn.muteOn { background: #f85149; color: #fff; }
+  .stemBtn.listen { background: #2ea043; color: #fff; }
+  #stemBox .stemFooter { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .6rem; }
 </style>
 <script type="importmap">
 { "imports": { "walzerjs": "./node_modules/walzerjs/dist-lib/index.js" } }
@@ -123,9 +134,15 @@ Demucsの重みも研究用データ由来でライセンスが不透明なた�
 分離に失敗した場合は、分離なし解析に自動で切り替わります。</small></label>
 <label>音声ファイルからコード解析<br><input id="audioFile" type="file" accept="audio/*,.m4a,.mp3,.wav,.ogg,.flac,.aac"></label>
 <div id="stemBox" style="display:none;margin-top:.8rem;background:#232838;border-radius:.5rem;padding:.7rem .9rem">
-<strong>ステム（元音源モードで再生／ミュート切替）</strong>
-<div id="stemToggles" style="margin-top:.4rem"></div>
-<small style="color:#aab3c5">再生モードを「元音源再生」にして▶再生すると、チェックしたステムだけが鳴ります。</small>
+<strong>分解したステム（個別に聴く・保存する）</strong>
+<div id="stemRows" style="margin-top:.4rem"></div>
+<div class="stemFooter">
+<button id="stemPlayAllBtn" type="button" class="stemBtn listen">▶ 全ステム再生</button>
+<button id="stemMixDownloadBtn" type="button" class="stemBtn">いま鳴る組み合わせをWAV保存</button>
+</div>
+<small style="color:#aab3c5">「▶聴く」で解析後すぐそのステムだけ再生します（元音源モードに自動で切り替わります）。
+ソロ＝そのステムだけ／ミュート＝そのステムを消す（再生中にも切替可。例: ボーカルをミュートすればカラオケ版）。
+WAV保存は16bit/44.1kHzステレオで、長い曲ほどファイルが大きくなります（271秒で約48MB）。</small>
 </div>
 <div id="compareBox" style="display:none;margin-top:.8rem;font-size:.9rem;line-height:1.7"></div>
 <label>コード進行テキスト（例: | Am7 Dm7 | G7 Cmaj7 | ／小節番号付きコピペも可）<br>
