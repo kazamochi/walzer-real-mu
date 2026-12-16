@@ -77,6 +77,7 @@ function clearHighlights() {
 let player = null;
 let audioCtx = null;
 let loaded = false;
+let engineReady = false;
 let playing = false;
 let rafId = null;
 // position() は約42ms間隔で更新されるので、間を補間する
@@ -119,11 +120,38 @@ playBtn.addEventListener("click", async () => {
       return;
     }
 
-    // 2) Player 生成（起動済み context を渡す）と読み込み
+    // 2) エンジンの事前読み込み（段階表示で、どこで止まるか分かるように）
+    //    公式エディタと同じ配置: ページ直下 engine/worklet.js + engine/music-engine.wasm
+    const base = new URL("./", import.meta.url);
+    if (!engineReady) {
+      setStatus("エンジン取得中…（1/3 WASMダウンロード）", "loading");
+      const wasmRes = await withTimeout(
+        fetch(new URL("engine/music-engine.wasm", base)),
+        15000,
+        "WASM取得",
+      );
+      if (!wasmRes.ok) throw new Error(`WASM取得失敗: HTTP ${wasmRes.status}`);
+      setStatus("エンジン取得中…（2/3 WASMコンパイル）", "loading");
+      await withTimeout(
+        WebAssembly.compile(await wasmRes.arrayBuffer()),
+        15000,
+        "WASMコンパイル",
+      );
+      setStatus("エンジン取得中…（3/3 AudioWorklet登録）", "loading");
+      await withTimeout(
+        audioCtx.audioWorklet.addModule(new URL("engine/worklet.js", base).href),
+        15000,
+        "AudioWorklet登録（addModule）",
+      );
+      engineReady = true;
+    }
+
+    // 3) Player 生成（起動済み context を渡す）と読み込み
     if (!player) {
       player = new Player({
         context: audioCtx,
-        base: new URL("./node_modules/walzerjs/public/", import.meta.url),
+        base,
+        cache: false,
         intensity: Number(slider.value),
         onProgress: (p) => {
           setStatus(
