@@ -1,0 +1,19 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><title>addModule診断-mu</title>
+<body style="font-family:system-ui;background:#14161c;color:#e8eaf0;margin:2rem">
+<h1>AudioWorklet診断-mu</h1><button id="run" style="font-size:1rem;padding:.6rem 1.4rem">診断開始</button>
+<pre id="out" style="white-space:pre-wrap"></pre>
+<script>
+const out=document.getElementById('out');const log=s=>out.textContent+=s+'\n';
+const t=async(n,p)=>{const s=performance.now();try{await Promise.race([p,new Promise((_,r)=>setTimeout(()=>r(new Error('timeout 8s')),8000))]);log(n+': OK ('+Math.round(performance.now()-s)+'ms)')}catch(e){log(n+': ERR '+e.message)}};
+document.getElementById('run').onclick=async()=>{
+  const ctx=new AudioContext({latencyHint:'interactive'});
+  log('state='+ctx.state+' sampleRate='+ctx.sampleRate+' baseLatency='+ctx.baseLatency+' outputLatency='+ctx.outputLatency);
+  await t('resume',ctx.resume()); log('state='+ctx.state);
+  await t('1 minimal-blob',ctx.audioWorklet.addModule(URL.createObjectURL(new Blob(['class P extends AudioWorkletProcessor{process(){return true}}registerProcessor("p-mu",P)'],{type:'application/javascript'}))));
+  const code=await (await fetch('engine/worklet.js')).text();
+  log('worklet.js fetched '+code.length+' chars');
+  await t('2 worklet-blob',ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code],{type:'application/javascript'}))));
+  await t('3 worklet-url',ctx.audioWorklet.addModule(new URL('engine/worklet.js',location.href).href));
+  log('done state='+ctx.state);
+};
+</script></body></html>
