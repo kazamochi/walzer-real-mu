@@ -8,10 +8,11 @@ const QUALITIES = [
 ];
 const TEMPLATES = [];
 for (let r = 0; r < 12; r++) for (const [q, ivs] of QUALITIES) {
-  const t = new Float64Array(12);
-  for (const iv of ivs) t[(r + iv) % 12] = iv === 0 ? 1.2 : 1;
+  // 非コード音に負の重み（倍音で生じる7th誤検出を抑える）、7th系は事前ペナルティ
+  const t = new Float64Array(12).fill(-0.45);
+  for (const iv of ivs) t[(r + iv) % 12] = iv === 0 ? 1.3 : 1;
   const n = Math.hypot(...t);
-  TEMPLATES.push({ name: NAMES[r] + q, t: t.map((v) => v / n) });
+  TEMPLATES.push({ name: NAMES[r] + q, root: r, prior: ivs.length > 3 ? 0.04 : 0, t: t.map((v) => v / n) });
 }
 
 function fft(re, im) {
@@ -53,13 +54,17 @@ export function chromagram(samples, sr) {
   for (let s = 0; s + N <= samples.length; s += hop) {
     for (let i = 0; i < N; i++) { re[i] = samples[s + i] * win[i]; im[i] = 0; }
     fft(re, im);
-    const c = new Float64Array(12);
-    for (let i = 0; i <= N / 2; i++) {
+    const c = new Float64Array(12), bass = new Float64Array(12);
+    const mags = new Float64Array(N / 2 + 1);
+    for (let i = 0; i <= N / 2; i++) mags[i] = Math.hypot(re[i], im[i]);
+    for (let i = 2; i < N / 2 - 1; i++) {
       if (pcOf[i] < 0) continue;
-      const mag = Math.hypot(re[i], im[i]);
-      c[pcOf[i]] += Math.log1p(mag * 8);
+      if (!(mags[i] >= mags[i - 1] && mags[i] >= mags[i + 1])) continue; // スペクトルピークのみ（HPCP的）
+      const f = (i * sr) / N, w = Math.sqrt(mags[i]);
+      c[pcOf[i]] += w;
+      if (f < 250) bass[pcOf[i]] += w; // ベース帯域を分離
     }
-    frames.push(c);
+    frames.push({ c, bass });
   }
   return { frames, hopSec: hop / sr };
 }
@@ -85,15 +90,19 @@ export function estimateBpm(samples, sr) {
   return Math.round(best.bpm);
 }
 
-function bestChord(chroma) {
-  const n = Math.hypot(...chroma) || 1;
-  let best = { name: "C", score: -1 };
-  for (const { name, t } of TEMPLATES) {
-    let s = 0;
-    for (let i = 0; i < 12; i++) s += (chroma[i] / n) * t[i];
-    if (s > best.score) best = { name, score: s };
-  }
-  return best;
+function chordScores(chroma, bassPc = -1) {
+  const mean = chroma.reduce((a, b) => a + b, 0) / 12;
+  const c = chroma.map((v) => v - mean); // 平均除去で全体の底上げを消す
+  const n = Math.hypot(...c) || 1;
+  return TEMPLATES.map(({ name, root, prior, t }) => {
+    let s = -prior;
+    for (let i = 0; i < 12; i++) s += (c[i] / n) * t[i];
+    if (bassPc >= 0 && root === bassPc) s += 0.08; // ベース音＝ルートの手がかり
+    return { name, score: s };
+  });
+}
+function bestChord(chroma, bassPc = -1) {
+  return chordScores(chroma, bassPc).reduce((a, b) => (b.score > a.score ? b : a));
 }
 
 // 半小節ごとにコード推定。戻り値 bars: [[前半, 後半], ...], key推定, 平均スコア
@@ -101,23 +110,47 @@ export function analyzeChords(samples, sr, bpm, maxBars = 32) {
   const { frames, hopSec } = chromagram(samples, sr);
   const barSec = (60 / bpm) * 4;
   const totalBars = Math.min(maxBars, Math.floor((samples.length / sr) / barSec));
-  const bars = [], scores = [];
   const totalChroma = new Float64Array(12);
+  const segs = []; // 半小節ごとの全コードスコア
+  for (let b = 0; b < totalBars; b++) for (let half = 0; half < 2; half++) {
+    const t0 = b * barSec + half * barSec / 2 + 0.12;
+    const t1 = b * barSec + (half + 1) * barSec / 2 - 0.08;
+    const acc = new Float64Array(12), bacc = new Float64Array(12);
+    let cnt = 0;
+    frames.forEach(({ c, bass }, i) => {
+      const t = i * hopSec;
+      if (t >= t0 && t < t1) { for (let k = 0; k < 12; k++) { acc[k] += c[k]; bacc[k] += bass[k]; } cnt++; }
+    });
+    if (!cnt) { segs.push(null); continue; }
+    for (let k = 0; k < 12; k++) totalChroma[k] += acc[k];
+    const bassPc = bacc.indexOf(Math.max(...bacc));
+    segs.push(chordScores(acc, bassPc));
+  }
+  // Viterbi平滑化: コード遷移にペナルティ（ちらつき抑制）
+  const TRANS = 0.06, K = TEMPLATES.length;
+  let dp = new Float64Array(K).fill(0); const back = [];
+  segs.forEach((seg, si) => {
+    const ndp = new Float64Array(K), bk = new Int16Array(K);
+    for (let j = 0; j < K; j++) {
+      let best = -1e9, arg = j;
+      for (let i = 0; i < K; i++) {
+        const v = dp[i] - (si && i !== j ? TRANS : 0);
+        if (v > best) { best = v; arg = i; }
+      }
+      ndp[j] = best + (seg ? seg[j].score : 0); bk[j] = arg;
+    }
+    dp = ndp; back.push(bk);
+  });
+  const path = new Array(segs.length);
+  let cur = dp.indexOf(Math.max(...dp));
+  for (let si = segs.length - 1; si >= 0; si--) { path[si] = cur; cur = back[si][cur]; }
+  const bars = [], scores = [];
   for (let b = 0; b < totalBars; b++) {
     const bar = [];
     for (let half = 0; half < 2; half++) {
-      const t0 = b * barSec + half * barSec / 2 + 0.12;
-      const t1 = b * barSec + (half + 1) * barSec / 2 - 0.08;
-      const acc = new Float64Array(12);
-      let cnt = 0;
-      frames.forEach((c, i) => {
-        const t = i * hopSec;
-        if (t >= t0 && t < t1) { for (let k = 0; k < 12; k++) acc[k] += c[k]; cnt++; }
-      });
-      if (!cnt) { bar.push(bar[0] ?? "C"); continue; }
-      for (let k = 0; k < 12; k++) totalChroma[k] += acc[k];
-      const { name, score } = bestChord(acc);
-      bar.push(name); scores.push(score);
+      const si = b * 2 + half;
+      bar.push(TEMPLATES[path[si]].name);
+      if (segs[si]) scores.push(segs[si][path[si]].score);
     }
     bars.push(bar);
   }
