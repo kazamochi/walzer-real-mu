@@ -90,7 +90,7 @@ export function estimateBpm(samples, sr) {
   return Math.round(best.bpm);
 }
 
-function chordScores(chroma, bassPc = -1) {
+export function chordScores(chroma, bassPc = -1) {
   const mean = chroma.reduce((a, b) => a + b, 0) / 12;
   const c = chroma.map((v) => v - mean); // 平均除去で全体の底上げを消す
   const n = Math.hypot(...c) || 1;

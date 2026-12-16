@@ -22,6 +22,7 @@ import { analyzeBtc } from "./btc-mu.js";
 import { createSynthPlayer } from "./synth-mu.js";
 import { separateStems, STEM_NAMES, STEM_LABELS } from "./demucs-mu.js";
 import { audibleStems, encodeWavPcm16, mixStems } from "./stem-tools-mu.js";
+import { detectKui, kuiSummary } from "./kui-mu.js";
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $("status");
@@ -34,6 +35,15 @@ const meterEl = $("meter");
 
 // 取り込みで変わる現在曲の状態
 let curBars = CHART.map(([a, b]) => [a, b]);
+let curKui = null; // 原曲の食い判別結果（kui-mu.js）。null=判別なし
+let kuiMode = "detected"; // detected=判別結果に従う / on=全小節ON / off=OFF
+// 伴奏で実際に食う小節のフラグ。食いは解析結果ではなく伴奏パターンの演出。
+function effectiveKuiFlags() {
+  if (kuiMode === "on") return curBars.map(() => true);
+  if (kuiMode === "off") return curBars.map(() => false);
+  if (curKui) return curBars.map((_, i) => curKui[i]?.status === "kui");
+  return curBars.map(() => isDefaultSong); // デフォルト曲は作曲時点で食い入り
+}
 let curBpm = BPM;
 let curInstrument = "keys";
 let isDefaultSong = true;
@@ -45,6 +55,17 @@ const KUI_AT = 0.9375; // 小節内の食い位置（4拍目裏＝最後の16分
 const chartEl = $("chart");
 let barEls = [];
 let lastDrawnBar = -1, lastKuiTarget = -1, lastCounterText = "";
+// 原曲の食い判別バッジ（解析結果。伴奏パターンの食い表示とは別物）
+function kuiBadgeHtml(i) {
+  if (!curKui || i >= curBars.length - 1) return "";
+  const k = curKui[i];
+  if (!k) return "";
+  if (k.status === "kui")
+    return `<div class="kuiBadge kui">食い判別: あり（${k.advanceBeats.toFixed(2)}拍前倒しで次コード）</div>`;
+  if (k.status === "none") return `<div class="kuiBadge">食い判別: なし（小節頭で変化）</div>`;
+  if (k.status === "same") return `<div class="kuiBadge">食い判別: 同一コードで不明</div>`;
+  return `<div class="kuiBadge">食い判別: 不明</div>`;
+}
 function buildChart() {
   chartEl.innerHTML = ""; barEls = [];
   lastDrawnBar = -1; lastKuiTarget = -1; lastCounterText = "";
@@ -68,6 +89,7 @@ function buildChart() {
       <div class="chord" data-half="1">${b}<small>3拍目</small></div>
     </div>
     <div class="timeline">${cells}<div class="playhead"></div></div>
+    ${kuiBadgeHtml(i)}
     <div class="kuiBanner">↪ 4拍目末尾で食って ${next} へ</div>
     <div class="barProgress"></div>`;
     frag.appendChild(bar);
@@ -153,11 +175,12 @@ async function startFallback(reason) {
     fallbackMode = "mp3"; playing = true;
     stopBtn.disabled = false;
     $("meterLabel").textContent = "フォールバック再生中（事前描画mp3）のためレベルメーターは表示しません";
-    setStatus("▶ 再生中（フォールバックmp3）。このブラウザでは AudioWorklet 登録が完了しなかったため、本物のWalzerエンジンで事前に描画した同じ曲（2ループ入りmp3）を再生しています。コードチャートは同期します。強度スライダーは効きません（強度0.70で描画済み）。", "playing");
+    setStatus("▶ 再生中（フォールバックmp3）。このブラウザでは AudioWorklet 登録が完了しなかったため、本物のWalzerエンジンで事前に描画した同じ曲（2ループ入りmp3）を再生しています。コードチャートは同期します。強度スライダーと食いパターン切替は効きません（強度0.70・全小節食い入りで描画済み）。", "playing");
   } else {
     synthPlayer ??= createSynthPlayer(audioCtx, () => ({
       bars: curBars, bpm: curBpm,
       intensity: Number(slider.value), instrument: curInstrument,
+      kuiFlags: effectiveKuiFlags(),
     }));
     synthPlayer.start(synthPausedTotal ?? 0);
     synthPausedTotal = null;
@@ -167,7 +190,7 @@ async function startFallback(reason) {
     setStatus(
       `▶ 再生中（フォールバック・簡易シンセ / ${curBars.length}小節ループ / BPM${curBpm}）。` +
         `このブラウザでは AudioWorklet 登録が完了しなかったため、本物エンジンではなく` +
-        `WebAudioの簡易シンセで取り込んだ進行を鳴らしています。食い・裏打ち・コードチャート同期は同じタイミングです。` +
+        `WebAudioの簡易シンセで取り込んだ進行を鳴らしています。食いは判別結果に基づく伴奏パターンで、裏打ちと合わせて演出です（解析結果そのものではありません）。` +
         `強度スライダー（0.50以上で裏打ちスタブ）も効きます。` +
         (reason ? `\nエンジン失敗理由: ${reason}` : ""),
       "playing",
@@ -306,7 +329,7 @@ playBtn.addEventListener("click", async () => {
     }
     if (!loaded) {
       setStatus("楽曲をコンパイルしてエンジンを読み込み中…", "loading");
-      await withTimeout(player.load(makeSongFromBars(curBars, curBpm, curInstrument)), 30000, "エンジン読み込み（load）");
+      await withTimeout(player.load(makeSongFromBars(curBars, curBpm, curInstrument, effectiveKuiFlags())), 30000, "エンジン読み込み（load）");
       loaded = true;
       if (player.warnings.length) console.warn("warnings:", player.warnings);
       if (player.missing.length) console.warn("missing:", player.missing);
@@ -458,6 +481,16 @@ function resetBarVisual(i) {
   e.uras.forEach((u) => u.classList.remove("stab"));
   e.chords.forEach((c) => c.classList.remove("now", "kui"));
 }
+const chartWrapEl = $("chartWrap");
+function updatePatternVisibility(nowBar = -1) {
+  const accompPlaying = playing && playMode === "accomp";
+  chartWrapEl.classList.toggle("hidePattern", !accompPlaying);
+  const flags = effectiveKuiFlags();
+  const kuiHere = accompPlaying && nowBar >= 0 &&
+    (fallbackMode === "mp3" || !!flags[nowBar]); // mp3は食い入りで描画済み
+  chartWrapEl.classList.toggle("hideKui", !kuiHere);
+  return kuiHere;
+}
 function drawAt(totalPos, wrap) {
   const n = curBars.length;
   const barFloat = totalPos / secPerBar();
@@ -465,7 +498,8 @@ function drawAt(totalPos, wrap) {
   const barPhase = barFloat - absBar; // 0..1（小節内）
   const beatFloat = barPhase * BEATS_PER_BAR;
   const beatIdx = Math.floor(beatFloat);
-  const kui = barPhase >= KUI_AT - 1e-4;
+  const kuiHere = updatePatternVisibility(wrap ? ((absBar % n) + n) % n : -1);
+  const kui = kuiHere && barPhase >= KUI_AT - 1e-4;
   const inRange = wrap || absBar < n;
   const barIdx = wrap ? ((absBar % n) + n) % n : absBar;
   const loops = wrap ? Math.floor(absBar / n) : 0;
@@ -530,6 +564,7 @@ function startVisuals() {
   rafId = requestAnimationFrame(draw);
 }
 function stopVisuals() {
+  chartWrapEl.classList.add("hideKui", "hidePattern");
   if (rafId !== null) cancelAnimationFrame(rafId);
   rafId = null;
   meterEl.style.width = "0%";
@@ -577,6 +612,20 @@ document.querySelectorAll('input[name="playMode"]').forEach((radio) => {
             : "元音源モード: まだ元音源がありません。先に音声ファイルを解析してください。")
         : "伴奏モード: 解析したコード進行を鳴らします。「▶ 再生」を押してください。" +
             (wasPlaying ? "（切替のため停止しました）" : ""),
+    );
+  });
+});
+document.querySelectorAll('input[name="kuiMode"]').forEach((radio) => {
+  radio.addEventListener("change", (e) => {
+    if (!e.target.checked) return;
+    kuiMode = e.target.value;
+    loaded = false; // エンジン曲は次回再生時に作り直す（シンセは即反映）
+    setStatus(
+      kuiMode === "detected"
+        ? "伴奏の食い: 判別結果に従います（原曲で食ってると判別した小節だけ先取り）。"
+        : kuiMode === "on"
+          ? "伴奏の食い: 全小節ON（演出。原曲が食ってるという意味ではありません）。"
+          : "伴奏の食い: OFF（次コードは小節頭で鳴ります）。",
     );
   });
 });
@@ -817,10 +866,10 @@ $("stemMixDownloadBtn").addEventListener("click", () => {
 });
 
 // ---------- 取り込み ----------
-async function setSong(bars, bpm, info) {
+async function setSong(bars, bpm, info, kui = null) {
   if (!bars.length) { setStatus("✕ コードが読み取れませんでした。", "error"); return false; }
   if (playing) await pauseCurrent();
-  curBars = bars; curBpm = bpm; isDefaultSong = false;
+  curBars = bars; curBpm = bpm; isDefaultSong = false; curKui = kui;
   $("bpmInput").value = bpm;
   $("songInfo").textContent = info;
   loaded = false; anchor = { pos: 0, at: 0 };
@@ -963,6 +1012,9 @@ $("audioFile").addEventListener("change", async (e) => {
         const before = await runAnalysis(mono, "分離前");
         result = after;
         demucsNote = "ステム分離あり（その他＋ベースで解析）";
+        stage = "食い判別（その他＋ベース）";
+        setStatus(`解析中… ${detail}\n段階: ${stage}`, "loading");
+        result.kui = detectKui(monoSep, 22050, result.bars, bpm);
         const cmp = $("compareBox");
         cmp.style.display = "block";
         cmp.style.maxHeight = "12rem";
@@ -971,7 +1023,8 @@ $("audioFile").addEventListener("change", async (e) => {
           `<strong>分離前後の比較</strong>（採用は分離後）<br>` +
           `分離前: ${barsText(before.bars)}<br>分離後: ${barsText(after.bars)}`;
         if (await setSong(result.bars, bpm,
-          `${file.name}: ${result.info} / ${detail} / ${demucsNote}（外れることもあります）`)) {
+          `${file.name}: ${result.info} / ${detail} / ${demucsNote} / ${kuiSummary(result.kui)}（外れることもあります）`,
+          result.kui)) {
           setOriginalAudio(file, durSec);
           setStems(separated);
         }
@@ -985,8 +1038,12 @@ $("audioFile").addEventListener("change", async (e) => {
     if (!result) {
       stage = "BTCモデル解析";
       result = await runAnalysis(mono, "");
+      stage = "食い判別";
+      setStatus(`解析中… ${detail}\n段階: ${stage}`, "loading");
+      result.kui = detectKui(mono, 22050, result.bars, bpm);
       if (await setSong(result.bars, bpm,
-        `${file.name}: ${result.info} / ${detail}${demucsNote ? ` / ${demucsNote}` : ""}（外れることもあります）`)) {
+        `${file.name}: ${result.info} / ${detail}${demucsNote ? ` / ${demucsNote}` : ""} / ${kuiSummary(result.kui)}（外れることもあります）`,
+        result.kui)) {
         setOriginalAudio(file, durSec);
       }
     }

@@ -89,27 +89,30 @@ export function bassMidi(name) {
 //  ベース: 0 / 0.75 / 1.5 / 2 / 2.75拍、食いは3.75拍で次ルート
 //  ドラム: キック0・1.75・2.5 / 裏打ちスネア1・3・3.75 / ハット8分（3.5オープン）
 //  スタブ: 8分の裏 0.5・1.5・2.5（現コード）・3.5（次コード）※強度0.5以上で鳴らす
-export function barEvents(bars, barIdx) {
+export function barEvents(bars, barIdx, kui = true) {
   const n = bars.length;
   const b = bars[((barIdx % n) + n) % n].length ? bars[((barIdx % n) + n) % n] : ["C"];
   const next = bars[(((barIdx + 1) % n) + n) % n][0] ?? "C";
   const ev = [];
   const chordEv = (beat, chord, durBeats) => ev.push({ beat, type: "chord", chord, durBeats });
 
+  // 食いは判別結果に基づく演出（全小節強制ではない）。kui=false の小節は
+  // 最後のコードを小節頭まで伸ばし、次コードの先取りをしない。
+  const tail = kui ? 0.75 : 1;
   if (b.length >= 4) {
-    chordEv(0, b[0], 1); chordEv(1, b[1], 1); chordEv(2, b[2], 1); chordEv(3, b[3], 0.75);
+    chordEv(0, b[0], 1); chordEv(1, b[1], 1); chordEv(2, b[2], 1); chordEv(3, b[3], tail);
   } else if (b.length === 3) {
-    chordEv(0, b[0], 2); chordEv(2, b[1], 1); chordEv(3, b[2], 0.75);
+    chordEv(0, b[0], 2); chordEv(2, b[1], 1); chordEv(3, b[2], tail);
   } else if (b.length === 2) {
-    chordEv(0, b[0], 2); chordEv(2, b[1], 1.75);
+    chordEv(0, b[0], 2); chordEv(2, b[1], kui ? 1.75 : 2);
   } else {
-    chordEv(0, b[0], 2); chordEv(2, b[0], 1.75);
+    chordEv(0, b[0], 2); chordEv(2, b[0], kui ? 1.75 : 2);
   }
-  chordEv(3.75, next, 0.25); // 食い
+  if (kui) chordEv(3.75, next, 0.25); // 食い
 
   const a = b[0];
   const c = b[Math.min(1, b.length - 1)];
-  for (const [beat, chord] of [[0, a], [0.75, a], [1.5, a], [2, c], [2.75, c], [3.75, next]]) {
+  for (const [beat, chord] of [[0, a], [0.75, a], [1.5, a], [2, c], [2.75, c], ...(kui ? [[3.75, next]] : [])]) {
     ev.push({ beat, type: "bass", chord, durBeats: 0.24 });
   }
   for (const beat of [0, 1.75, 2.5]) ev.push({ beat, type: "kick", durBeats: 0.25 });
@@ -117,7 +120,7 @@ export function barEvents(bars, barIdx) {
   for (let i = 0; i < 8; i++) {
     ev.push({ beat: i * 0.5, type: "hat", open: i === 7, durBeats: 0.25 });
   }
-  for (const [beat, chord] of [[0.5, a], [1.5, a], [2.5, c], [3.5, next]]) {
+  for (const [beat, chord] of [[0.5, a], [1.5, a], [2.5, c], [3.5, kui ? next : c]]) {
     ev.push({ beat, type: "stab", chord, durBeats: 0.2 });
   }
   return ev.sort((x, y) => x.beat - y.beat);
@@ -229,10 +232,11 @@ export function createSynthPlayer(ctx, getState) {
   }
 
   function scheduleBar(barIdx, barStartTime) {
-    const { bars, intensity } = getState();
+    const { bars, intensity, kuiFlags } = getState();
+    const kui = kuiFlags ? !!kuiFlags[((barIdx % bars.length) + bars.length) % bars.length] : true;
     const spb = secPerBeat();
     const now = ctx.currentTime;
-    for (const e of barEvents(bars, barIdx)) {
+    for (const e of barEvents(bars, barIdx, kui)) {
       const t = barStartTime + e.beat * spb;
       if (t < now + 0.005) continue; // 途中再開で過去分は鳴らさない
       const dur = Math.max(e.durBeats * spb, 0.06);

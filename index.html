@@ -71,6 +71,14 @@
     color: #6b768c; border-radius: .3rem; padding: .12rem .35rem;
   }
   .kuiBanner.flash { color: #14161c; background: #f0c75e; }
+  /* 食いゾーン・バナーは「伴奏パターンで食う小節を再生中」だけ表示。
+     解析結果の食い判別は .kuiBadge で別に常時表示する */
+  #chartWrap.hideKui .kuiZone, #chartWrap.hideKui .kuiBanner { display: none; }
+  /* 裏打ち（スネア/スタブ）表示も伴奏パターンの演出。元音源モードでは出さない */
+  #chartWrap.hidePattern .snareTag, #chartWrap.hidePattern .ura { display: none; }
+  #chartWrap.hidePattern .beatCell.snare.on { background: #24365f; border-color: #4f7cff; }
+  .kuiBadge { margin-top: .4rem; font-size: .75rem; font-weight: 700; border-radius: .3rem; padding: .15rem .4rem; background: #232838; color: #aab3c5; }
+  .kuiBadge.kui { background: #2e2608; color: #f0c75e; border: 1px solid #b58900; }
 
   /* コードチャート */
   #chartWrap { position: relative; max-width: 980px; margin-top: 1rem; }
@@ -120,7 +128,10 @@
 </head>
 <body>
 <h1>Walzer本物エンジン試作-mu</h1>
-<p>本物のRust/WASMエンジン（walzerjs 0.2.0）で再生します。小節内コードチェンジ＋食い（4拍目裏）＋裏打ちスタブ（強度0.5以上）。</p>
+<p>本物のRust/WASMエンジン（walzerjs 0.2.0）で再生します。</p>
+<p style="font-size:.9rem"><strong>食い・裏打ちについて:</strong> 食い（次コードの先取り）と裏打ちは、解析で見つけたものではなく<strong>伴奏パターンの演出</strong>です。
+音声ファイルを解析した場合は、原曲で実際に食っているかを小節ごとに判別してカードに表示し、伴奏の食いはその判別結果に基づいて入れます（全小節には入れません）。
+判別はBPM・拍位置の推定に依存するため、外れることもあります。</p>
 <section id="importBox" style="background:#1a1f2b;border:1px solid #2b3247;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
 <h2 style="font-size:1.05rem;margin:.1rem 0 .6rem">曲を取り込む（BTCモデル解析）</h2>
 <p style="font-size:.9rem">手元の音声ファイル（mp3/wav/m4a（AAC）等）を読み込んで、BTCコード認識モデル（初回のみ約13MB取得）で<strong>一曲通して</strong>コード解析します（小節数の上限なし）。失敗時は自前の簡易解析に切り替わります。コード進行テキストの貼り付けでも取り込めます。※ALAC（Appleロスレス）のm4aはブラウザでデコードできません。長い曲ほど解析時間とメモリを使います（進捗は画面に表示されます）。</p>
@@ -170,6 +181,13 @@ WAV保存は16bit/44.1kHzステレオで、長い曲ほどファイルが大き�
 <label style="display:inline-block;margin-right:1rem"><input id="autoScroll" type="checkbox" checked> 再生位置へ自動スクロール</label>
 <label>元音源のずれ調整（秒） <input id="offsetInput" type="number" step="0.1" min="-30" max="30" value="0" style="width:6rem;padding:.4rem">
 <small style="color:#aab3c5">+でチャート表示を進めます。イントロ等で小節頭がずれる時に合わせてください</small></label>
+<div style="margin-top:1rem">
+  伴奏の食いパターン:
+  <label style="display:inline-block;margin:0 .8rem 0 .4rem"><input type="radio" name="kuiMode" value="detected" checked> 判別結果に従う（原曲で食ってる小節だけ）</label>
+  <label style="display:inline-block;margin:0 .8rem 0 0"><input type="radio" name="kuiMode" value="on"> 全小節ON（演出）</label>
+  <label style="display:inline-block;margin:0"><input type="radio" name="kuiMode" value="off"> OFF</label>
+  <small style="color:#aab3c5">※食いは解析結果そのものではなく伴奏の演出です。判別が無い曲（テキスト取り込み等）では「判別結果に従う」は食いなしになります</small>
+</div>
 <label>強度（intensity）: <span id="ival">0.70</span>（0.50以上で裏打ちスタブが入ります）<br>
 <input id="intensity" type="range" min="0" max="1" step="0.01" value="0.7"></label>
 
@@ -177,12 +195,12 @@ WAV保存は16bit/44.1kHzステレオで、長い曲ほどファイルが大き�
 <div id="meterWrap"><div id="meter"></div></div>
 <div id="meterLabel">出力レベル（analyser）: 音が出ていればここが動きます</div>
 
-<div id="chartWrap"><div id="chart"></div></div>
+<div id="chartWrap" class="hideKui hidePattern"><div id="chart"></div></div>
 <p class="legend">
-  各小節のコード直下が拍タイムライン（1〜4拍、白線＝いまの位置）／
-  青＝いまのコード・拍、2・4拍目の黄＝裏打ちスネア／
-  各拍右上の「裏」丸が紫に光る＝裏打ちスタブ（8分の裏、強度0.5以上）／
-  4拍目末尾の斜線ゾーン＝食い：ここで次小節のコードを先取り（次小節頭が黄に光る）／
+  各小節のコード直下が拍タイムライン（1〜4拍、白線＝いまの位置）／青＝いまのコード・拍／
+  カード下のバッジ＝原曲の食い判別（解析結果。BPM・拍位置の推定に依存し外れることもあります）／
+  伴奏再生中だけ: 2・4拍目の黄＝裏打ちスネア、各拍右上の「裏」丸＝裏打ちスタブ（伴奏パターンの演出）／
+  伴奏で食う小節の再生中だけ: 4拍目末尾の斜線ゾーン＝食い（次小節頭が黄に光る）／
   小節カードをクリックするとその小節へ移動します（元音源／シンセ再生時）
 </p>
 

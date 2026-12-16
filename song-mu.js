@@ -83,21 +83,24 @@ export function chordRootNote(chordName) {
   const names = ["c","c#","d","d#","e","f","f#","g","g#","a","a#","b"];
   return names[pc] + (pc >= 7 ? "1" : "2");
 }
-export function makeSongFromBars(barsIn, bpm = 112, instrument = "keys") {
+export function makeSongFromBars(barsIn, bpm = 112, instrument = "keys", kuiFlags = null) {
   const bars = barsIn.map((b) => (b.length ? b : ["C"]));
   const n = bars.length;
   const head = (i) => bars[((i % n) + n) % n][0];
+  // 食いは判別結果に基づく演出。kuiFlags[i]=false の小節は次コードを先取りしない
+  const kuiAt = (i) => (kuiFlags ? !!kuiFlags[i] : true);
   const keysPat = "<" + bars.map((b, i) => {
     const next = head(i + 1);
-    if (b.length >= 4) return `[${b[0]} ${b[1]} ${b[2]} [${b[3]} ~ ~ ${next}]]`;
-    if (b.length === 3) return `[${b[0]} ~ ${b[1]} [${b[2]} ~ ~ ${next}]]`;
-    if (b.length === 2) return `[${b[0]} ~ ${b[1]} [~ ~ ~ ${next}]]`;
-    return `[${b[0]} ~ ${b[0]} [~ ~ ~ ${next}]]`;
+    const tail = kuiAt(i) ? next : "~";
+    if (b.length >= 4) return `[${b[0]} ${b[1]} ${b[2]} [${b[3]} ~ ~ ${tail}]]`;
+    if (b.length === 3) return `[${b[0]} ~ ${b[1]} [${b[2]} ~ ~ ${tail}]]`;
+    if (b.length === 2) return `[${b[0]} ~ ${b[1]} [~ ~ ~ ${tail}]]`;
+    return `[${b[0]} ~ ${b[0]} [~ ~ ~ ${tail}]]`;
   }).join(" ") + ">";
   const keys = chord(keysPat).voicing().sound(instrument).gain(0.09).room(0.35);
   const bassPat = "<" + bars.map((b, i) => {
     const a = chordRootNote(b[0]), c = chordRootNote(b[Math.min(1, b.length - 1)]), nx = chordRootNote(head(i + 1));
-    return `[[${a} ~ ~ ${a}] [~ ~ ${a} ~] [${c} ~ ~ ${c}] [~ ~ ~ ${nx}]]`;
+    return `[[${a} ~ ~ ${a}] [~ ~ ${a} ~] [${c} ~ ~ ${c}] [~ ~ ~ ${kuiAt(i) ? nx : "~"}]]`;
   }).join(" ") + ">";
   const bass = note(bassPat).sound("bass").gain(0.22).duck(0.35);
   const kick = sound("[bd ~ ~ ~][~ ~ ~ bd][~ ~ bd ~][~ ~ ~ ~]").gain(0.9);
@@ -106,7 +109,7 @@ export function makeSongFromBars(barsIn, bpm = 112, instrument = "keys") {
   const drums = stack(kick, snare, hat);
   const stabPat = "<" + bars.map((b, i) => {
     const a = b[0], c = b[Math.min(1, b.length - 1)], nx = head(i + 1);
-    return `[[~ ${a}] [~ ${a}] [~ ${c}] [~ ${nx}]]`;
+    return `[[~ ${a}] [~ ${a}] [~ ${c}] [~ ${kuiAt(i) ? nx : c}]]`;
   }).join(" ") + ">";
   const stab = chord(stabPat).voicing().sound(instrument).gain(0.05).room(0.25);
   return song({ title: "Imported Mu", bpm, bars: n, seed: 7 }, { drums, bass, keys, 0.5: { stab } });
