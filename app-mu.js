@@ -79,6 +79,8 @@ let audioCtx = null;
 let loaded = false;
 let engineReady = false;
 let playing = false;
+let fallbackMode = false;
+let fallbackAudio = null;
 let rafId = null;
 // position() は約42ms間隔で更新されるので、間を補間する
 let anchor = { pos: 0, at: 0 };
@@ -101,6 +103,10 @@ function withTimeout(promise, ms, label) {
 
 playBtn.addEventListener("click", async () => {
   playBtn.disabled = true;
+  if (fallbackMode && fallbackAudio) {
+    await fallbackAudio.play(); playing = true; stopBtn.disabled = false;
+    setStatus("▶ 再生中（フォールバックmp3）。", "playing"); startVisuals(); return;
+  }
   try {
     // 1) クリック直後（ユーザー操作の文脈内）に AudioContext を起こす
     if (!audioCtx) {
@@ -140,7 +146,7 @@ playBtn.addEventListener("click", async () => {
       setStatus("エンジン取得中…（3/3 AudioWorklet登録）", "loading");
       await withTimeout(
         audioCtx.audioWorklet.addModule(new URL("engine/worklet.js", base).href),
-        15000,
+        6000,
         "AudioWorklet登録（addModule）",
       );
       engineReady = true;
@@ -191,6 +197,20 @@ playBtn.addEventListener("click", async () => {
     startVisuals();
   } catch (err) {
     console.error(err);
+    // AudioWorklet が使えない環境では、本物エンジンで事前描画した
+    // 同じ曲の mp3 に切り替える（チャート表示はそのまま同期）。
+    if (/AudioWorklet|エンジン読み込み/.test(String(err?.message ?? err))) {
+      try { player?.dispose(); } catch {}
+      player = null; loaded = false;
+      fallbackAudio ??= Object.assign(new Audio("./walzer-real-mu.mp3"), { loop: true });
+      await fallbackAudio.play();
+      fallbackMode = true; playing = true;
+      stopBtn.disabled = false;
+      $("meterLabel").textContent = "フォールバック再生中（事前描画mp3）のためレベルメーターは表示しません";
+      setStatus("▶ 再生中（フォールバック）。このブラウザでは AudioWorklet 登録が完了しなかったため、本物のWalzerエンジンで事前に描画した同じ曲（2ループ入りmp3）を再生しています。コードチャートは同期します。強度スライダーは効きません（強度0.70で描画済み）。", "playing");
+      startVisuals();
+      return;
+    }
     // 固まった Player は捨てて、次回クリックで作り直せるようにする
     try { player?.dispose(); } catch {}
     player = null;
@@ -208,7 +228,8 @@ playBtn.addEventListener("click", async () => {
 });
 
 stopBtn.addEventListener("click", async () => {
-  if (player) await player.pause();
+  if (fallbackMode && fallbackAudio) fallbackAudio.pause();
+  else if (player) await player.pause();
   playing = false;
   stopVisuals();
   setStatus("■ 停止中。「▶ 再生」で続きから再開します。");
@@ -228,14 +249,37 @@ function updateStabLamp(barPhase, flash) {
 }
 
 function draw() {
-  if (!playing || !player) return;
+  if (!playing || (!player && !fallbackMode)) return;
 
+  if (fallbackMode && fallbackAudio) {
+    const t = fallbackAudio.currentTime;
+    drawAt(t % LOOP_SEC, Math.floor(t / LOOP_SEC));
+    rafId = requestAnimationFrame(draw);
+    return;
+  }
   // 位置: エンジン報告値をアンカーに補間
   const reported = player.position();
   const now = performance.now();
   if (Math.abs(reported - anchor.pos) > 0.001) anchor = { pos: reported, at: now };
   let pos = anchor.pos + (now - anchor.at) / 1000;
   if (pos >= LOOP_SEC) pos %= LOOP_SEC;
+  drawAt(pos, player.loops());
+  // 出力レベルメーター（音が出ている証拠）
+  const analyser = player.analyser();
+  if (analyser) {
+    analyser.getByteTimeDomainData(meterData);
+    let sum = 0;
+    for (let i = 0; i < meterData.length; i++) {
+      const v = (meterData[i] - 128) / 128;
+      sum += v * v;
+    }
+    const rms = Math.sqrt(sum / meterData.length);
+    meterEl.style.width = `${Math.min(100, rms * 220)}%`;
+  }
+  rafId = requestAnimationFrame(draw);
+}
+
+function drawAt(pos, loops) {
 
   const barFloat = pos / SEC_PER_BAR;
   const barIdx = Math.floor(barFloat) % BAR_COUNT;
@@ -247,7 +291,7 @@ function draw() {
   counterEl.innerHTML =
     `小節 ${barIdx + 1} / ${BAR_COUNT}　拍 ${beatIdx + 1}` +
     (kui ? ` <small>↪ 食い！次コード先取り中</small>` : "") +
-    ` <small>ループ ${player.loops() + 1}回目 / ${pos.toFixed(1)}秒</small>`;
+    ` <small>ループ ${loops + 1}回目 / ${pos.toFixed(1)}秒</small>`;
 
   barEls.forEach(({ bar, chords, kuiTag, progress }, i) => {
     const isNow = i === barIdx;
@@ -270,20 +314,6 @@ function draw() {
   const stabFlash = Math.floor(barPhase * 8) % 2 === 1 && eighthPhase < 0.45;
   updateStabLamp(barPhase, stabFlash);
 
-  // 出力レベルメーター（音が出ている証拠）
-  const analyser = player.analyser();
-  if (analyser) {
-    analyser.getByteTimeDomainData(meterData);
-    let sum = 0;
-    for (let i = 0; i < meterData.length; i++) {
-      const v = (meterData[i] - 128) / 128;
-      sum += v * v;
-    }
-    const rms = Math.sqrt(sum / meterData.length);
-    meterEl.style.width = `${Math.min(100, rms * 220)}%`;
-  }
-
-  rafId = requestAnimationFrame(draw);
 }
 
 function startVisuals() {
