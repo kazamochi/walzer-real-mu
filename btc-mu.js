@@ -145,67 +145,89 @@ function getOctaveBanks() {
 }
 
 // mono 22050Hz → 正規化済み log-CQT 特徴 [frameCount, 144]
-export function extractBtcFeatures(mono22k) {
-  const total = mono22k.length;
-  if (!total) return { frameCount: 0, features: new Float32Array(0) };
+// 曲全体（数分）でも処理できるよう、10秒チャンク単位で進める。
+// 同期版はテスト用、async版はブラウザ用（チャンクごとに進捗表示＋UIへ譲る）。
+function btcRanges(total) {
   const ranges = [];
   let pos = 0;
   while (total > pos + CHUNK_SAMPLES) { ranges.push([pos, pos + CHUNK_SAMPLES]); pos += CHUNK_SAMPLES; }
   if (pos < total || !ranges.length) ranges.push([pos, total]);
+  return ranges;
+}
+function extractRangeInto(mono22k, rStart, rEnd, out, frameOffset, banks, re, im) {
+  const chunkLen = rEnd - rStart;
+  const chunkFrames = 1 + Math.floor(chunkLen / HOP);
+  for (let oct = 0; oct < OCTAVES; oct++) {
+    const bank = banks[oct], nFFT = bank.nFFT, halfFFT = nFFT >> 1;
+    const binBase = oct * BPO;
+    const reS = re.subarray(0, nFFT), imS = im.subarray(0, nFFT);
+    for (let t = 0; t < chunkFrames; t++) {
+      const center = t * HOP;
+      const srcStart = center - halfFFT, srcEnd = center + halfFFT;
+      const vStart = Math.max(0, srcStart), vEnd = Math.min(chunkLen, srcEnd);
+      const dstStart = vStart - srcStart;
+      reS.fill(0); imS.fill(0);
+      for (let i = vStart; i < vEnd; i++) reS[dstStart + i - vStart] = mono22k[rStart + i];
+      bank.fft.forward(reS, imS);
+      const row = (frameOffset + t) * BINS + binBase;
+      for (let k = 0; k < BPO; k++) {
+        let sRe = 0, sIm = 0;
+        for (const tap of bank.filters[k]) {
+          sRe += tap.re * reS[tap.bin] - tap.im * imS[tap.bin];
+          sIm += tap.re * imS[tap.bin] + tap.im * reS[tap.bin];
+        }
+        out[row + k] = (Math.log(Math.hypot(sRe, sIm) + 1e-6) - MEAN) / STD;
+      }
+    }
+  }
+  return chunkFrames;
+}
+export function extractBtcFeatures(mono22k) {
+  const total = mono22k.length;
+  if (!total) return { frameCount: 0, features: new Float32Array(0) };
+  const ranges = btcRanges(total);
   const totalFrames = ranges.reduce((a, [s, e]) => a + 1 + Math.floor((e - s) / HOP), 0);
   const out = new Float32Array(totalFrames * BINS);
   const banks = getOctaveBanks();
   const maxFFT = banks[0].nFFT;
   const re = new Float64Array(maxFFT), im = new Float64Array(maxFFT);
   let frameOffset = 0;
-  for (const [rStart, rEnd] of ranges) {
-    const chunkLen = rEnd - rStart;
-    const chunkFrames = 1 + Math.floor(chunkLen / HOP);
-    for (let oct = 0; oct < OCTAVES; oct++) {
-      const bank = banks[oct], nFFT = bank.nFFT, halfFFT = nFFT >> 1;
-      const binBase = oct * BPO;
-      const reS = re.subarray(0, nFFT), imS = im.subarray(0, nFFT);
-      for (let t = 0; t < chunkFrames; t++) {
-        const center = t * HOP;
-        const srcStart = center - halfFFT, srcEnd = center + halfFFT;
-        const vStart = Math.max(0, srcStart), vEnd = Math.min(chunkLen, srcEnd);
-        const dstStart = vStart - srcStart;
-        reS.fill(0); imS.fill(0);
-        for (let i = vStart; i < vEnd; i++) reS[dstStart + i - vStart] = mono22k[rStart + i];
-        bank.fft.forward(reS, imS);
-        const row = (frameOffset + t) * BINS + binBase;
-        for (let k = 0; k < BPO; k++) {
-          let sRe = 0, sIm = 0;
-          for (const tap of bank.filters[k]) {
-            sRe += tap.re * reS[tap.bin] - tap.im * imS[tap.bin];
-            sIm += tap.re * imS[tap.bin] + tap.im * reS[tap.bin];
-          }
-          out[row + k] = (Math.log(Math.hypot(sRe, sIm) + 1e-6) - MEAN) / STD;
-        }
-      }
-    }
-    frameOffset += chunkFrames;
+  for (const [rStart, rEnd] of ranges)
+    frameOffset += extractRangeInto(mono22k, rStart, rEnd, out, frameOffset, banks, re, im);
+  return { frameCount: totalFrames, features: out };
+}
+export async function extractBtcFeaturesAsync(mono22k, onProgress) {
+  const total = mono22k.length;
+  if (!total) return { frameCount: 0, features: new Float32Array(0) };
+  const ranges = btcRanges(total);
+  const totalFrames = ranges.reduce((a, [s, e]) => a + 1 + Math.floor((e - s) / HOP), 0);
+  const out = new Float32Array(totalFrames * BINS);
+  const banks = getOctaveBanks();
+  const maxFFT = banks[0].nFFT;
+  const re = new Float64Array(maxFFT), im = new Float64Array(maxFFT);
+  let frameOffset = 0;
+  for (let i = 0; i < ranges.length; i++) {
+    onProgress?.(`CQT特徴抽出中… ${i + 1}/${ranges.length} チャンク（${Math.round(((i + 1) / ranges.length) * 100)}%）`);
+    frameOffset += extractRangeInto(mono22k, ranges[i][0], ranges[i][1], out, frameOffset, banks, re, im);
+    await new Promise((r) => setTimeout(r, 0)); // 進捗表示とUI操作に譲る
   }
   return { frameCount: totalFrames, features: out };
 }
 
 // 確率 [frameCount,170] → フレームごとのクラス（9フレーム移動平均平滑化＋argmax）
 export function decodeFrames(probs, frameCount) {
-  const smooth = new Float32Array(frameCount * CLASSES);
-  const R = 4; // 9フレーム窓
+  const R = 4; // 9フレーム窓の移動平均（スライディング窓で O(T×170)）
+  const idx = new Int16Array(frameCount), conf = new Float32Array(frameCount);
+  const winSum = new Float64Array(CLASSES);
+  let winA = 0, winB = -1; // 現在の窓 [winA, winB]
   for (let t = 0; t < frameCount; t++) {
     const a = Math.max(0, t - R), b = Math.min(frameCount - 1, t + R);
-    for (let c = 0; c < CLASSES; c++) {
-      let s = 0;
-      for (let u = a; u <= b; u++) s += probs[u * CLASSES + c];
-      smooth[t * CLASSES + c] = s / (b - a + 1);
-    }
-  }
-  const idx = new Int16Array(frameCount), conf = new Float32Array(frameCount);
-  for (let t = 0; t < frameCount; t++) {
+    while (winB < b) { winB++; for (let c = 0; c < CLASSES; c++) winSum[c] += probs[winB * CLASSES + c]; }
+    while (winA < a) { for (let c = 0; c < CLASSES; c++) winSum[c] -= probs[winA * CLASSES + c]; winA++; }
+    const n = b - a + 1;
     let best = -1, bi = 0;
     for (let c = 0; c < CLASSES; c++) {
-      const v = smooth[t * CLASSES + c];
+      const v = winSum[c] / n;
       if (v > best) { best = v; bi = c; }
     }
     idx[t] = bi; conf[t] = best;
@@ -214,11 +236,14 @@ export function decodeFrames(probs, frameCount) {
 }
 
 // フレーム列 → 半小節ごとの多数決 bars [[前半,後半],...]（既存analyzeChordsと同形式）
-export function framesToBars(idx, conf, bpm, maxBars = 32) {
+export function framesToBars(idx, conf, bpm, maxBars = Infinity) {
   const barSec = (60 / bpm) * 4;
   const durSec = idx.length * FRAME_SEC;
-  // 1小節に満たない短い音声でも0件にせず、部分小節として1小節扱う
-  const totalBars = Math.min(maxBars, Math.max(1, Math.floor(durSec / barSec)));
+  // 一曲通して出す（小節数制限なし）。末尾が半小節以上残れば部分小節として拾い、
+  // 1小節に満たない短い音声でも0件にせず1小節扱う。
+  const fullBars = Math.floor(durSec / barSec);
+  const totalBars = Math.min(maxBars,
+    Math.max(1, fullBars + (durSec - fullBars * barSec > barSec / 2 ? 1 : 0)));
   const bars = [], scores = [];
   let last = "C";
   for (let b = 0; b < totalBars; b++) {
@@ -276,8 +301,7 @@ async function loadSession(onProgress) {
 // 失敗時は例外（呼び出し側でテンプレート方式へフォールバック）
 export async function analyzeBtc(mono22k, bpm, onProgress) {
   const { ort, session } = await loadSession(onProgress);
-  onProgress?.("CQT特徴抽出中…");
-  const { frameCount, features } = extractBtcFeatures(mono22k);
+  const { frameCount, features } = await extractBtcFeaturesAsync(mono22k, onProgress);
   if (!frameCount) throw new Error("音声が短すぎます");
   const stride = TIMESTEP / 2, padQ = TIMESTEP / 4;
   const probs = new Float32Array(frameCount * CLASSES);
@@ -286,7 +310,7 @@ export async function analyzeBtc(mono22k, bpm, onProgress) {
   const chunk = new Float32Array(TIMESTEP * BINS);
   for (let i = 0; i < starts.length; i++) {
     const s = starts[i];
-    onProgress?.(`BTC推論中… ${i + 1}/${starts.length}`);
+    onProgress?.(`BTC推論中… ${i + 1}/${starts.length}（${Math.round(((i + 1) / starts.length) * 100)}%）`);
     chunk.fill(0);
     const valid = Math.min(TIMESTEP, frameCount - s);
     chunk.set(features.subarray(s * BINS, (s + valid) * BINS));

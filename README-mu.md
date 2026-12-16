@@ -185,3 +185,17 @@ python3 -m http.server 8765
   - つまりこの音源では分離で7th系まで当たるようになった。実曲での精度は未確認。
 - 注意: 176MB取得＋分離推論は重い。271秒の曲なら約47チャンクで、CPU/WASMでは数分以上かかる見込み（WebGPU実機未測定）。解析範囲は従来通り先頭300秒・最大32小節。
 - 未確認: ブラウザ実機でのDemucs推論（WebGPU/WASM）・メモリ・音・実曲精度。GitHub Pages反映は親経由（index.html/app-mu.js/demucs-mu.js新規/README-mu.md）。
+
+## 一曲通してコード解析（2026-12-16）
+- mochi「これか遺跡で来たんなら一曲通してコード出せないの？」（解析できたなら一曲通してコード出せないの）。
+- 制限撤廃: 最大32小節（btc-mu.js framesToBars / analyze-mu.js analyzeChords の既定値）と先頭300秒まで（app-mu.js MAX_SEC）を撤廃。曲全体を通して解析し、末尾が半小節以上残れば部分小節として拾う。271.4秒・BPM91なら103小節。
+- 処理時間・メモリ対策:
+  - BTC: CQT特徴抽出を10秒チャンク単位のasync版（extractBtcFeaturesAsync）にし、進捗%表示＋チャンクごとにUIへ譲る。推論進捗にも%表示。decodeFramesの9フレーム平滑化をスライディング窓化（O(T×170)）。
+  - 自前解析: 半小節集計を全フレーム走査から範囲走査へ（曲全体でもO(フレーム数)）。
+  - Demucs: 蓄積バッファをFloat64→Float32（271秒で約764MB→約382MB）、入力の正規化コピーを持たない（inPlaceInput）、最終変換は蓄積バッファをその場で書き換えて追加コピーなし。チャンクごとに進捗%表示＋UIへ譲る。
+  - app側: デコード後の元バイト列・44100Hz変換後のデコード済みバッファを解放。ステムはAudioBuffer化後に元配列を持たない（曲全体分を二重に持たない）。分離開始時に全チャンク数を表示。
+- 表示対策: 小節カードはDocumentFragmentで一括構築＋content-visibility:autoで画面外カードの描画を省く。再生中の描画（drawAt）は毎フレーム「いまの小節」だけ更新し、前の小節・食い先は小節が変わった時だけ戻す差分更新に変更。カウンターも変化時のみ書き換え。再生位置への自動スクロール（チェックボックスで切替可、既定ON）を追加。分離前後比較表示はスクロール欄に。
+- 元音源モード・伴奏再生（エンジン／簡易シンセ）とも曲全体対応（シンセは小節単位スケジュール、エンジン曲も103小節でコンパイル確認）。
+- 検証（test-long-mu.mjs新規）: 271.4秒・BPM91の合成進行（Am7-Dm7-G7-Cmaj7半小節交代）で、自前解析103小節（ルート一致206/206、約1.7秒）、BTC側CQT抽出2932フレーム約11秒（Node、進捗表示あり）、framesToBars 103小節、decodeFrames約6ms、103小節のWalzerコンパイル警告なし（271.6秒）。node --check全ファイル、test-synth-mu.mjs、compile-check-mu.mjs、test-analyze-mu.mjs通過。
+- 未確認: ブラウザ実機での一曲通し解析（Demucs 47チャンク級の所要時間・メモリ・WebGPU/WASM）、実曲精度、音、自動スクロールの見え方。長い曲ほど時間とメモリを使う（画面にも明記）。
+- GitHub Pages反映対象: index.html / app-mu.js / btc-mu.js / analyze-mu.js / demucs-mu.js / README-mu.md。

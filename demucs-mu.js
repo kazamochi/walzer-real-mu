@@ -165,7 +165,10 @@ export function triangleWeight(i) {
 // 1セグメント推論関数 runSegment(mixL, mixR, spec) -> {stemsTime, stemsSpec}
 // を受け取り、曲全体（44100Hz stereo）を4ステムに分離する。
 // 戻り値: { drums:[L,R], bass:[L,R], other:[L,R], vocals:[L,R] }（各 Float32Array）
-export async function separateWithRunner(left, right, runSegment, onProgress) {
+// opts.inPlaceInput=true の場合、left/right を正規化で書き換える代わりに
+// コピーを持たない（曲全体では入力コピーだけで数十〜百MB単位になるため）。
+// 呼び出し側で入力を捨てる場合のみ使うこと。
+export async function separateWithRunner(left, right, runSegment, onProgress, opts = {}) {
   const totalLen = left.length;
   // 曲全体の正規化（平均0・分散1、両ch合算）
   let mean = 0;
@@ -176,19 +179,22 @@ export async function separateWithRunner(left, right, runSegment, onProgress) {
     varSum += (left[i] - mean) ** 2 + (right[i] - mean) ** 2;
   }
   const std = Math.sqrt(varSum / (totalLen * 2)) || 1;
-  const normL = new Float32Array(totalLen), normR = new Float32Array(totalLen);
+  const normL = opts.inPlaceInput ? left : new Float32Array(totalLen);
+  const normR = opts.inPlaceInput ? right : new Float32Array(totalLen);
   for (let i = 0; i < totalLen; i++) {
     normL[i] = (left[i] - mean) / std;
     normR[i] = (right[i] - mean) / std;
   }
 
   const plan = chunkPlan(totalLen);
-  const acc = STEM_NAMES.map(() => [new Float64Array(totalLen), new Float64Array(totalLen)]);
-  const weightSum = new Float64Array(totalLen);
+  // 蓄積はFloat32（Float64だと271秒で約764MBになる。Float32で約382MB）
+  const acc = STEM_NAMES.map(() => [new Float32Array(totalLen), new Float32Array(totalLen)]);
+  const weightSum = new Float32Array(totalLen);
 
   for (let ci = 0; ci < plan.length; ci++) {
     const { offset, len, padBefore } = plan[ci];
-    onProgress?.(`ステム分離中… ${ci + 1}/${plan.length} チャンク`);
+    onProgress?.(`ステム分離中… ${ci + 1}/${plan.length} チャンク（${Math.round(((ci + 1) / plan.length) * 100)}%）`);
+    await new Promise((r) => setTimeout(r, 0)); // 進捗表示とUI操作に譲る
     const segL = new Float32Array(SEG_L), segR = new Float32Array(SEG_L);
     for (let i = 0; i < SEG_L; i++) {
       const src = offset - padBefore + i;
@@ -212,9 +218,9 @@ export async function separateWithRunner(left, right, runSegment, onProgress) {
   const stems = {};
   STEM_NAMES.forEach((name, s) => {
     stems[name] = [0, 1].map((c) => {
-      const out = new Float32Array(totalLen);
+      const out = acc[s][c]; // その場で変換して再利用（曲全体分の追加コピーを避ける）
       for (let n = 0; n < totalLen; n++)
-        out[n] = (acc[s][c][n] / (weightSum[n] || 1)) * std + mean;
+        out[n] = (out[n] / (weightSum[n] || 1)) * std + mean;
       return out;
     });
   });
@@ -282,5 +288,5 @@ export async function separateStems(left, right, onProgress) {
     });
     return { stemsTime: results.stems_time.data, stemsSpec: results.stems_spec.data };
   };
-  return separateWithRunner(left, right, runSegment, onProgress);
+  return separateWithRunner(left, right, runSegment, onProgress, { inPlaceInput: true });
 }

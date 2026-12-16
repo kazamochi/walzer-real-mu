@@ -106,11 +106,15 @@ function bestChord(chroma, bassPc = -1) {
 }
 
 // 半小節ごとにコード推定。戻り値 bars: [[前半, 後半], ...], key推定, 平均スコア
-export function analyzeChords(samples, sr, bpm, maxBars = 32) {
+export function analyzeChords(samples, sr, bpm, maxBars = Infinity) {
   const { frames, hopSec } = chromagram(samples, sr);
   const barSec = (60 / bpm) * 4;
-  // 1小節に満たない短い音声でも0件にせず、部分小節として1小節扱う
-  const totalBars = Math.min(maxBars, Math.max(1, Math.floor((samples.length / sr) / barSec)));
+  // 一曲通して出す（小節数制限なし）。末尾が半小節以上残れば部分小節として拾い、
+  // 1小節に満たない短い音声でも0件にせず1小節扱う。
+  const durSec = samples.length / sr;
+  const fullBars = Math.floor(durSec / barSec);
+  const totalBars = Math.min(maxBars,
+    Math.max(1, fullBars + (durSec - fullBars * barSec > barSec / 2 ? 1 : 0)));
   const totalChroma = new Float64Array(12);
   const segs = []; // 半小節ごとの全コードスコア
   for (let b = 0; b < totalBars; b++) for (let half = 0; half < 2; half++) {
@@ -118,10 +122,13 @@ export function analyzeChords(samples, sr, bpm, maxBars = 32) {
     const t1 = b * barSec + (half + 1) * barSec / 2 - 0.08;
     const acc = new Float64Array(12), bacc = new Float64Array(12);
     let cnt = 0;
-    frames.forEach(({ c, bass }, i) => {
-      const t = i * hopSec;
-      if (t >= t0 && t < t1) { for (let k = 0; k < 12; k++) { acc[k] += c[k]; bacc[k] += bass[k]; } cnt++; }
-    });
+    const i0 = Math.max(0, Math.ceil(t0 / hopSec));
+    const i1 = Math.min(frames.length, Math.ceil(t1 / hopSec));
+    for (let i = i0; i < i1; i++) {
+      const { c, bass } = frames[i];
+      for (let k = 0; k < 12; k++) { acc[k] += c[k]; bacc[k] += bass[k]; }
+      cnt++;
+    }
     if (!cnt) { segs.push(null); continue; }
     for (let k = 0; k < 12; k++) totalChroma[k] += acc[k];
     const bassPc = bacc.indexOf(Math.max(...bacc));

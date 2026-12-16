@@ -79,6 +79,8 @@
   .bar {
     background: #1a1f2b; border: 2px solid #2b3247; border-radius: .6rem;
     padding: .55rem .6rem .65rem; position: relative; overflow: hidden;
+    /* 一曲通し（100小節超）でも画面外カードの描画を省く */
+    content-visibility: auto; contain-intrinsic-size: auto 185px;
   }
   .bar { transition: border-color .12s, background .12s, transform .12s; }
   .bar.now { border-color: #4f7cff; background: #1e2740; box-shadow: 0 0 0 2px #4f7cff55, 0 6px 18px #0008; transform: translateY(-2px); }
@@ -110,7 +112,7 @@
 <p>本物のRust/WASMエンジン（walzerjs 0.2.0）で再生します。小節内コードチェンジ＋食い（4拍目裏）＋裏打ちスタブ（強度0.5以上）。</p>
 <section id="importBox" style="background:#1a1f2b;border:1px solid #2b3247;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
 <h2 style="font-size:1.05rem;margin:.1rem 0 .6rem">曲を取り込む（BTCモデル解析）</h2>
-<p style="font-size:.9rem">手元の音声ファイル（mp3/wav/m4a（AAC）等）を読み込んで、BTCコード認識モデル（初回のみ約13MB取得）で解析します。失敗時は自前の簡易解析に切り替わります。コード進行テキストの貼り付けでも取り込めます。※ALAC（Appleロスレス）のm4aはブラウザでデコードできません。</p>
+<p style="font-size:.9rem">手元の音声ファイル（mp3/wav/m4a（AAC）等）を読み込んで、BTCコード認識モデル（初回のみ約13MB取得）で<strong>一曲通して</strong>コード解析します（小節数の上限なし）。失敗時は自前の簡易解析に切り替わります。コード進行テキストの貼り付けでも取り込めます。※ALAC（Appleロスレス）のm4aはブラウザでデコードできません。長い曲ほど解析時間とメモリを使います（進捗は画面に表示されます）。</p>
 <p style="font-size:.8rem;color:#aab3c5">BTCモデルの重みは学習データ（CC BY-NC-SA）由来でライセンスが不透明なため、個人利用・非商用の範囲で使ってください。</p>
 <label style="background:#232838;border-radius:.5rem;padding:.7rem .9rem">
 <input id="useDemucs" type="checkbox" checked>
@@ -148,6 +150,7 @@ Demucsの重みも研究用データ由来でライセンスが不透明なた�
   <label style="display:inline-block;margin:0"><input type="radio" name="playMode" value="original"> 元音源再生（元の曲を流して進行を追う）</label>
 </div>
 <p id="originalInfo" style="font-size:.9rem">元音源: なし（音声ファイルを解析すると、元の曲を流しながら進行を追えます）</p>
+<label style="display:inline-block;margin-right:1rem"><input id="autoScroll" type="checkbox" checked> 再生位置へ自動スクロール</label>
 <label>元音源のずれ調整（秒） <input id="offsetInput" type="number" step="0.1" min="-30" max="30" value="0" style="width:6rem;padding:.4rem">
 <small style="color:#aab3c5">+でチャート表示を進めます。イントロ等で小節頭がずれる時に合わせてください</small></label>
 <label>強度（intensity）: <span id="ival">0.70</span>（0.50以上で裏打ちスタブが入ります）<br>

@@ -43,8 +43,11 @@ const KUI_AT = 0.9375; // 小節内の食い位置（4拍目裏＝最後の16分
 // ---------- コードチャート構築 ----------
 const chartEl = $("chart");
 let barEls = [];
+let lastDrawnBar = -1, lastKuiTarget = -1, lastCounterText = "";
 function buildChart() {
   chartEl.innerHTML = ""; barEls = [];
+  lastDrawnBar = -1; lastKuiTarget = -1; lastCounterText = "";
+  const frag = document.createDocumentFragment();
   curBars.forEach((chordsInBar, i) => {
     const a = chordsInBar[0];
     const b = chordsInBar[Math.min(1, chordsInBar.length - 1)];
@@ -66,12 +69,13 @@ function buildChart() {
     <div class="timeline">${cells}<div class="playhead"></div></div>
     <div class="kuiBanner">↪ 4拍目末尾で食って ${next} へ</div>
     <div class="barProgress"></div>`;
-    chartEl.appendChild(bar);
+    frag.appendChild(bar);
     barEls.push({ bar, chords: [...bar.querySelectorAll(".chord")],
       cells: [...bar.querySelectorAll(".beatCell")], uras: [...bar.querySelectorAll(".ura")],
       kuiZone: bar.querySelector(".kuiZone"), kuiBanner: bar.querySelector(".kuiBanner"),
       playhead: bar.querySelector(".playhead"), progress: bar.querySelector(".barProgress") });
   });
+  chartEl.appendChild(frag);
   counterEl.innerHTML = `小節 – / ${curBars.length}　拍 – <small>ループ 0回目</small>`;
 }
 buildChart();
@@ -82,6 +86,7 @@ function setStatus(text, kind = "") {
 }
 
 function clearHighlights() {
+  lastDrawnBar = -1; lastKuiTarget = -1;
   for (const e of barEls) {
     e.bar.classList.remove("now");
     e.chords.forEach((c) => c.classList.remove("now", "kui"));
@@ -113,8 +118,7 @@ let originalPlaying = false;
 let originalOffset = 0; // 秒。+でチャート表示を進める（小節頭のずれ調整）
 let rafId = null;
 // Demucsステム（分離できた場合のみ）。元音源モードでミュート切替しながら再生する
-let stems = null; // {drums:[L,R], bass:[L,R], other:[L,R], vocals:[L,R]} 44100Hz
-let stemBuffers = null, stemGains = null, stemSources = null;
+let stemBuffers = null, stemGains = null, stemSources = null, stemDurSec = 0;
 let stemPlaying = false, stemOffset = 0, stemStartedAt = 0;
 const stemMuted = new Set();
 // position() は約42ms間隔で更新されるので、間を補間する
@@ -173,12 +177,12 @@ playBtn.addEventListener("click", async () => {
   playBtn.disabled = true;
   // 元音源モード: 解析した元の曲を再生し、チャートを再生位置に同期する
   if (playMode === "original") {
-    if (!originalAudio && !stems) {
+    if (!originalAudio && !stemBuffers) {
       setStatus("✕ 元音源がありません。先に音声ファイルを解析してください（解析した元の曲を再生しながらコード進行を追えます）。", "error");
       playBtn.disabled = false;
       return;
     }
-    if (stems) {
+    if (stemBuffers) {
       try {
         await playStems();
         originalPlaying = true; playing = true; stopBtn.disabled = false;
@@ -407,8 +411,8 @@ function draw() {
   if (!playing) return;
 
   // 元音源: 再生位置＋ずれ調整をそのまま小節位置にする（ループしない）
-  if (originalPlaying && (stems || originalAudio)) {
-    const t = stems ? stemCurrentTime() : originalAudio.currentTime;
+  if (originalPlaying && (stemBuffers || originalAudio)) {
+    const t = stemBuffers ? stemCurrentTime() : originalAudio.currentTime;
     drawAt(Math.max(0, t + originalOffset), false);
     rafId = requestAnimationFrame(draw);
     return;
@@ -437,6 +441,20 @@ function draw() {
 }
 
 // totalPos: 通算秒。wrap=true はループ再生（伴奏）、false は元音源（範囲外あり）
+// 一曲通し（100小節超）でも重くならないよう、毎フレーム触るのは
+// 「いまの小節」だけにし、前の小節・食い先は小節が変わった時だけ戻す。
+function resetBarVisual(i) {
+  const e = barEls[i];
+  if (!e) return;
+  e.bar.classList.remove("now");
+  e.progress.style.width = "0%";
+  e.kuiBanner.classList.remove("flash");
+  e.kuiBanner.textContent = `↪ 4拍目末尾で食って ${curBars[(i + 1) % curBars.length][0]} へ`;
+  e.kuiZone.classList.remove("on");
+  e.cells.forEach((c) => c.classList.remove("on"));
+  e.uras.forEach((u) => u.classList.remove("stab"));
+  e.chords.forEach((c) => c.classList.remove("now", "kui"));
+}
 function drawAt(totalPos, wrap) {
   const n = curBars.length;
   const barFloat = totalPos / secPerBar();
@@ -450,43 +468,58 @@ function drawAt(totalPos, wrap) {
   const loops = wrap ? Math.floor(absBar / n) : 0;
   const dispSec = wrap ? totalPos % loopSec() : totalPos;
 
-  if (inRange) {
-    counterEl.innerHTML =
-      `小節 ${barIdx + 1} / ${n}　拍 ${beatIdx + 1}` +
+  const counterText = inRange
+    ? `小節 ${barIdx + 1} / ${n}　拍 ${beatIdx + 1}` +
       (kui ? ` <small>↪ 食い！次コード先取り中</small>` : "") +
       (wrap
         ? ` <small>ループ ${loops + 1}回目 / ${dispSec.toFixed(1)}秒</small>`
-        : ` <small>元音源 ${dispSec.toFixed(1)}秒</small>`);
-  } else {
-    counterEl.innerHTML =
-      `小節 ${absBar + 1} / ${n}　拍 ${beatIdx + 1}` +
+        : ` <small>元音源 ${dispSec.toFixed(1)}秒</small>`)
+    : `小節 ${absBar + 1} / ${n}　拍 ${beatIdx + 1}` +
       ` <small>チャート範囲外（解析は${n}小節まで）/ 元音源 ${dispSec.toFixed(1)}秒</small>`;
+  if (counterText !== lastCounterText) {
+    lastCounterText = counterText;
+    counterEl.innerHTML = counterText;
   }
 
+  const nowBar = inRange ? barIdx : -1;
+  const nextIdx = wrap ? (barIdx + 1) % n : barIdx + 1;
+  const kuiTarget = kui && inRange && nextIdx < n ? nextIdx : -1;
+
+  if (nowBar !== lastDrawnBar) {
+    if (lastDrawnBar >= 0) resetBarVisual(lastDrawnBar);
+    lastDrawnBar = nowBar;
+    // 一曲通し再生では現在小節が見えるよう自動スクロール（切替可）
+    if (nowBar >= 0 && playing && $("autoScroll")?.checked)
+      barEls[nowBar].bar.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+  if (kuiTarget !== lastKuiTarget) {
+    if (lastKuiTarget >= 0 && lastKuiTarget !== nowBar)
+      barEls[lastKuiTarget].chords[0].classList.remove("kui");
+    lastKuiTarget = kuiTarget;
+  }
+  if (nowBar < 0) return;
+
+  const e = barEls[nowBar];
   const armed = stabArmed();
-  barEls.forEach((e, i) => {
-    const isNow = inRange && i === barIdx;
-    e.bar.classList.toggle("now", isNow);
-    e.progress.style.width = isNow ? `${barPhase * 100}%` : "0%";
-    e.playhead.style.left = `${barPhase * 100}%`;
-    e.kuiBanner.classList.toggle("flash", isNow && kui);
-    if (isNow && kui) e.kuiBanner.textContent = `↪ ここで食ってる！ ${curBars[(barIdx + 1) % n][0]} を先取り中`;
-    else e.kuiBanner.textContent = `↪ 4拍目末尾で食って ${curBars[(i + 1) % n][0]} へ`;
-    e.kuiZone.classList.toggle("on", isNow && kui);
-    e.cells.forEach((cell, beat) => {
-      cell.classList.toggle("on", isNow && beat === beatIdx);
-      // 裏打ちスタブ: 各拍の裏半分（8分の裏）で紫に光る
-      const inUra = beatFloat - beatIdx >= 0.5;
-      e.uras[beat].classList.toggle("stab", isNow && armed && beat === beatIdx && inUra);
-    });
-    e.chords.forEach((c, half) => {
-      const active = isNow && !kui && (half === 0 ? barPhase < 0.5 : barPhase >= 0.5);
-      c.classList.toggle("now", active);
-      const nextIdx = wrap ? (barIdx + 1) % n : barIdx + 1;
-      const kuiTarget = kui && inRange && i === nextIdx && half === 0;
-      c.classList.toggle("kui", kuiTarget);
-    });
+  e.bar.classList.add("now");
+  e.progress.style.width = `${barPhase * 100}%`;
+  e.playhead.style.left = `${barPhase * 100}%`;
+  e.kuiBanner.classList.toggle("flash", kui);
+  const banner = kui
+    ? `↪ ここで食ってる！ ${curBars[(nowBar + 1) % n][0]} を先取り中`
+    : `↪ 4拍目末尾で食って ${curBars[(nowBar + 1) % n][0]} へ`;
+  if (e.kuiBanner.textContent !== banner) e.kuiBanner.textContent = banner;
+  e.kuiZone.classList.toggle("on", kui);
+  const inUra = beatFloat - beatIdx >= 0.5;
+  e.cells.forEach((cell, beat) => {
+    cell.classList.toggle("on", beat === beatIdx);
+    e.uras[beat].classList.toggle("stab", armed && beat === beatIdx && inUra);
   });
+  e.chords.forEach((c, half) => {
+    c.classList.toggle("now", !kui && (half === 0 ? barPhase < 0.5 : barPhase >= 0.5));
+    if (half === 0 && kuiTarget !== nowBar) c.classList.remove("kui");
+  });
+  if (kuiTarget >= 0) barEls[kuiTarget].chords[0].classList.add("kui");
 }
 
 function startVisuals() {
@@ -555,7 +588,7 @@ chartEl.addEventListener("click", (e) => {
   const idx = barEls.findIndex((x) => x.bar === barEl);
   if (idx < 0) return;
   const targetPos = idx * secPerBar();
-  if (playMode === "original" && stems) {
+  if (playMode === "original" && stemBuffers) {
     stemOffset = Math.max(0, targetPos - originalOffset);
     if (stemPlaying) { stopStemSources(); startStemSources(); }
     else drawAt(Math.max(0, stemOffset + originalOffset), false);
@@ -572,7 +605,7 @@ chartEl.addEventListener("click", (e) => {
 // ---------- Demucsステム再生 ----------
 function clearStems() {
   stopStemSources();
-  stems = null; stemBuffers = null; stemGains = null;
+  stemBuffers = null; stemGains = null; stemDurSec = 0;
   stemPlaying = false; stemOffset = 0; stemMuted.clear();
   $("stemBox").style.display = "none";
 }
@@ -580,7 +613,7 @@ function stopStemSources() {
   if (stemSources) for (const src of stemSources) { try { src.stop(); } catch {} }
   stemSources = null;
 }
-function stemDuration() { return stems ? stems.other[0].length / 44100 : 0; }
+function stemDuration() { return stemDurSec; }
 function stemCurrentTime() {
   return stemPlaying ? stemOffset + (audioCtx.currentTime - stemStartedAt) : stemOffset;
 }
@@ -616,11 +649,11 @@ function pauseStems() {
 }
 function setStems(newStems) {
   clearStems();
-  stems = newStems;
   audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
   stemBuffers = {}; stemGains = {};
+  stemDurSec = newStems.other[0].length / 44100;
   for (const name of STEM_NAMES) {
-    const [l, r] = stems[name];
+    const [l, r] = newStems[name];
     const buf = audioCtx.createBuffer(2, l.length, 44100);
     buf.copyToChannel(l, 0); buf.copyToChannel(r, 1);
     stemBuffers[name] = buf;
@@ -643,6 +676,8 @@ function setStems(newStems) {
     box.appendChild(label);
   }
   $("stemBox").style.display = "block";
+  // newStems の配列はAudioBufferへコピー済み。呼び出し側の参照が切れれば解放される
+  // （曲全体分を配列とAudioBufferの両方で持たない）。
 }
 
 // ---------- 取り込み ----------
@@ -688,7 +723,7 @@ $("audioFile").addEventListener("change", async (e) => {
   let detail = fileInfo;
   try {
     setStatus(`解析中… ${fileInfo}\n段階: ${stage}`, "loading");
-    const bytes = await file.arrayBuffer();
+    let bytes = await file.arrayBuffer();
     // moovボックスが末尾にあるm4aもあるため全体を見る（コピーはしない）
     const codec = detectAudioCodec(new Uint8Array(bytes));
     detail = `${fileInfo} / 形式判定: ${codec.label}`;
@@ -709,13 +744,14 @@ $("audioFile").addEventListener("change", async (e) => {
         throw new Error(`デコード失敗（${codec.label}）: ${err1?.message ?? err1}\n${hint}`);
       }
     }
-    detail += ` / 長さ ${buf.duration.toFixed(1)}秒 / ${buf.sampleRate}Hz / ${buf.numberOfChannels}ch`;
+    bytes = null; // デコード後は元バイト列を持たない
+    const durSec = buf.duration;
+    detail += ` / 長さ ${durSec.toFixed(1)}秒 / ${buf.sampleRate}Hz / ${buf.numberOfChannels}ch`;
     if (!(buf.duration > 0.3)) throw new Error(`音声が短すぎます（${buf.duration.toFixed(2)}秒）。`);
     // 22050Hz monoへ変換（OfflineAudioContextのリサンプルを使う）
     stage = "22050Hz mono変換";
     setStatus(`解析中… ${detail}\n段階: ${stage}`, "loading");
-    const MAX_SEC = 300;
-    const useSec = Math.min(buf.duration, MAX_SEC);
+    const useSec = durSec; // 一曲通して解析する（先頭だけに切らない）
     let mono;
     try {
       const off = new OfflineAudioContext(1, Math.ceil(useSec * 22050), 22050);
@@ -736,7 +772,7 @@ $("audioFile").addEventListener("change", async (e) => {
     let peak = 0;
     for (let i = 0; i < mono.length; i += 16) peak = Math.max(peak, Math.abs(mono[i]));
     if (peak < 1e-4) throw new Error("音声がほぼ無音です（ピークが検出できません）。");
-    if (buf.duration > MAX_SEC) detail += ` / 解析は先頭${MAX_SEC}秒まで`;
+    detail += ` / 一曲通して解析`;
     stage = "BPM推定";
     setStatus(`解析中… ${detail}\n段階: ${stage}`, "loading");
     const bpm = estimateBpm(mono, 22050);
@@ -764,14 +800,16 @@ $("audioFile").addEventListener("change", async (e) => {
     if ($("useDemucs").checked) {
       try {
         stage = "ステム分離（Demucs）";
-        setStatus(`解析中… ${detail}\n段階: ${stage}（初回はモデル約176MB取得）`, "loading");
-        // 44100Hz stereoへ変換（Demucsの前提）。解析範囲は先頭300秒まで
+        const demucsChunks = Math.max(1, Math.ceil(durSec / (257985 / 44100)));
+        setStatus(`解析中… ${detail}\n段階: ${stage}（全${demucsChunks}チャンク、初回はモデル約176MB取得。長い曲ほど時間がかかります）`, "loading");
+        // 44100Hz stereoへ変換（Demucsの前提）。曲全体を分離する
         const off44 = new OfflineAudioContext(2, Math.ceil(useSec * 44100), 44100);
         const src44 = off44.createBufferSource();
         src44.buffer = buf;
         src44.connect(off44.destination);
         src44.start(0, 0, useSec);
         const buf44 = await off44.startRendering();
+        buf = null; // 以後は mono と buf44 のみ（曲全体分の重複を持たない）
         const left = buf44.getChannelData(0);
         const right = buf44.numberOfChannels > 1 ? buf44.getChannelData(1) : left;
         const separated = await separateStems(left, right, (m) =>
@@ -791,12 +829,14 @@ $("audioFile").addEventListener("change", async (e) => {
         demucsNote = "ステム分離あり（その他＋ベースで解析）";
         const cmp = $("compareBox");
         cmp.style.display = "block";
+        cmp.style.maxHeight = "12rem";
+        cmp.style.overflowY = "auto";
         cmp.innerHTML =
           `<strong>分離前後の比較</strong>（採用は分離後）<br>` +
           `分離前: ${barsText(before.bars)}<br>分離後: ${barsText(after.bars)}`;
         if (await setSong(result.bars, bpm,
           `${file.name}: ${result.info} / ${detail} / ${demucsNote}（外れることもあります）`)) {
-          setOriginalAudio(file, buf.duration);
+          setOriginalAudio(file, durSec);
           setStems(separated);
         }
       } catch (demucsErr) {
@@ -811,7 +851,7 @@ $("audioFile").addEventListener("change", async (e) => {
       result = await runAnalysis(mono, "");
       if (await setSong(result.bars, bpm,
         `${file.name}: ${result.info} / ${detail}${demucsNote ? ` / ${demucsNote}` : ""}（外れることもあります）`)) {
-        setOriginalAudio(file, buf.duration);
+        setOriginalAudio(file, durSec);
       }
     }
   } catch (err) {
