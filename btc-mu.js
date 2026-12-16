@@ -11,8 +11,12 @@
 
 export const BTC_MODEL_URL =
   "https://huggingface.co/ichinaski/chordwave-models/resolve/main/onnx/btc_large.onnx";
-const ORT_CDN = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.23.2/dist/ort.web.min.mjs";
-const ORT_WASM_DIR = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.23.2/dist/";
+// 注意: 1.23.2に ort.web.min.mjs は存在しない（404）。正しくは ort.all.min.mjs
+// （webgpu+wasm両対応）。curlで両CDNとも200確認済み（2026-12-16）。
+const ORT_SOURCES = [
+  "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.23.2/dist/",
+  "https://unpkg.com/onnxruntime-web@1.23.2/dist/",
+];
 
 const SR = 22050, HOP = 2048, BINS = 144, BPO = 24, OCTAVES = 6;
 const TIMESTEP = 108, CLASSES = 170, CHUNK_SAMPLES = 220500;
@@ -243,8 +247,15 @@ async function loadSession(onProgress) {
   if (!sessionPromise) {
     sessionPromise = (async () => {
       onProgress?.("BTCモデル取得中…（約13MB、初回のみ）");
-      const ort = await import(/* @vite-ignore */ ORT_CDN);
-      ort.env.wasm.wasmPaths = ORT_WASM_DIR;
+      let ort = null, lastErr = null;
+      for (const dir of ORT_SOURCES) {
+        try {
+          ort = await import(/* @vite-ignore */ dir + "ort.all.min.mjs");
+          ort.env.wasm.wasmPaths = dir;
+          break;
+        } catch (e) { lastErr = e; }
+      }
+      if (!ort) throw new Error(`onnxruntime-web読み込み失敗: ${lastErr?.message ?? lastErr}`);
       const res = await fetch(BTC_MODEL_URL);
       if (!res.ok) throw new Error(`モデル取得失敗 HTTP ${res.status}`);
       const bytes = new Uint8Array(await res.arrayBuffer());

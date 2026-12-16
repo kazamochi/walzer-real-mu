@@ -149,3 +149,9 @@ python3 -m http.server 8765
   - acceptに拡張子を明示（.m4a等）。同じファイルの選び直しでも再実行可能に。
 - 検証: ffmpegで作成したm4a(AAC)/m4a(ALAC)/mp3/wavで形式判定が正しいことをNodeで確認。2秒の合成和音で両方式とも1小節返ることを確認。node --check・既存テスト通過。
 - 未確認: ブラウザ実機でのm4aデコード・解析・音。mochiの実ファイルがAACかALACかも未確認（次回エラー表示で判明する）。
+
+## BTC CDN読み込み失敗の修正（2026-12-16）
+- 症状: mochi実機で「BTC失敗: Failed to fetch dynamically imported module: https://cdn.jsdelivr.net/npm/onnxruntime-web@1.23.2/dist/ort.web.min.mjs」。m4a(AAC)デコードと自前解析は成功（271.4秒、BPM91、F# minor、スコア0.79）。
+- 原因: onnxruntime-web 1.23.2 の dist に ort.web.min.mjs は存在しない（curlで404確認）。存在しないファイル名を指定していた。
+- 修正: ort.all.min.mjs（webgpu+wasm両対応）に変更。jsDelivr→unpkgの順にフォールバックし、wasmPathsも成功したCDNに合わせる。両CDNとも200、wasmファイル（jsep/通常）も200をcurl確認。
+- 検証: node --check通過、CDN実在確認。ブラウザ実機での推論は未確認。
