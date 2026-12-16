@@ -1,51 +1,271 @@
+// Walzer本物エンジン試作-mu: 再生配線＋進行の視覚表示
+//
+// 再生が止まっていた問題への対策（2026-12-16）:
+//  症状: サンプル読み込み done 4/4 のまま無反応・エラーなし。
+//  原因の見立て: Player.load() はサンプル取得の後に
+//    context.audioWorklet.addModule() を呼ぶが、AudioContext が
+//    suspended のままだと Chrome では addModule の Promise が
+//    解決せず、タイムアウトも無いため永遠に止まる。
+//    旧コードは AudioContext の生成・resume を Player 任せにし、
+//    load() 前に resume していなかった。
+//  対策:
+//    1. クリック直後に自前で AudioContext を作り、await resume() して
+//       state === "running" を確認してから Player に渡す。
+//    2. running にならなければ load に進まず、大きく表示して再クリックを促す。
+//    3. load 全体にタイムアウトを付け、止まっても無言で固まらない。
+//       失敗時は Player を破棄して再試行できる状態に戻す。
+//    4. 読み込みの各段階と context.state を画面に大きく表示する。
 import { Player } from "walzerjs";
-import { makeSong } from "./song-mu.js";
+import { makeSong, BPM, BAR_COUNT, BEATS_PER_BAR, CHART } from "./song-mu.js";
 
-const status = document.getElementById("status");
-const playBtn = document.getElementById("play");
-const stopBtn = document.getElementById("stop");
-const slider = document.getElementById("intensity");
-const ival = document.getElementById("ival");
+const $ = (id) => document.getElementById(id);
+const statusEl = $("status");
+const playBtn = $("play");
+const stopBtn = $("stop");
+const slider = $("intensity");
+const ival = $("ival");
+const counterEl = $("counter");
+const meterEl = $("meter");
+const stabLamp = $("stabLamp");
+const beatEls = [...document.querySelectorAll(".beat")];
 
+const SEC_PER_BEAT = 60 / BPM;
+const SEC_PER_BAR = SEC_PER_BEAT * BEATS_PER_BAR;
+const LOOP_SEC = SEC_PER_BAR * BAR_COUNT;
+const KUI_AT = 0.9375; // 小節内の食い位置（4拍目裏＝最後の16分）
+
+// ---------- コードチャート構築 ----------
+const chartEl = $("chart");
+const barEls = [];
+CHART.forEach(([a, b, next], i) => {
+  const bar = document.createElement("div");
+  bar.className = "bar";
+  bar.innerHTML = `
+    <div class="barNo">${i + 1}小節目</div>
+    <div class="chords">
+      <div class="chord" data-half="0">${a}<small>1拍目</small></div>
+      <div class="chord" data-half="1">${b}<small>3拍目</small></div>
+    </div>
+    <div class="kuiTag">↪ 食い: 4拍目裏で ${next}</div>
+    <div class="barProgress"></div>`;
+  chartEl.appendChild(bar);
+  barEls.push({
+    bar,
+    chords: [...bar.querySelectorAll(".chord")],
+    kuiTag: bar.querySelector(".kuiTag"),
+    progress: bar.querySelector(".barProgress"),
+  });
+});
+
+function setStatus(text, kind = "") {
+  statusEl.textContent = text;
+  statusEl.className = kind;
+}
+
+function clearHighlights() {
+  for (const { bar, chords, kuiTag, progress } of barEls) {
+    bar.classList.remove("now");
+    chords.forEach((c) => c.classList.remove("now", "kui"));
+    kuiTag.classList.remove("flash");
+    progress.style.width = "0%";
+  }
+  beatEls.forEach((b) => b.classList.remove("on"));
+  stabLamp.classList.remove("flash");
+}
+
+// ---------- 状態 ----------
 let player = null;
+let audioCtx = null;
+let loaded = false;
+let playing = false;
+let rafId = null;
+// position() は約42ms間隔で更新されるので、間を補間する
+let anchor = { pos: 0, at: 0 };
 
 slider.addEventListener("input", () => {
-  ival.textContent = Number(slider.value).toFixed(2);
-  if (player) player.setIntensity(Number(slider.value));
+  const v = Number(slider.value);
+  ival.textContent = v.toFixed(2);
+  if (player) player.setIntensity(v);
+  updateStabLamp(0, false);
 });
+
+function withTimeout(promise, ms, label) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error(`${label} が ${ms / 1000}秒以内に終わりませんでした`)), ms),
+    ),
+  ]);
+}
 
 playBtn.addEventListener("click", async () => {
   playBtn.disabled = true;
-  status.textContent = "エンジン読み込み中…";
   try {
+    // 1) クリック直後（ユーザー操作の文脈内）に AudioContext を起こす
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)({
+        latencyHint: "interactive",
+      });
+    }
+    setStatus(`AudioContext を起動中…（state: ${audioCtx.state}）`, "loading");
+    await withTimeout(audioCtx.resume(), 3000, "AudioContext.resume()").catch(() => {});
+    if (audioCtx.state !== "running") {
+      setStatus(
+        `⚠ 音声がまだ有効になっていません（AudioContext: ${audioCtx.state}）。\n` +
+          `もう一度「▶ 再生」を押してください。`,
+        "error",
+      );
+      playBtn.disabled = false;
+      return;
+    }
+
+    // 2) Player 生成（起動済み context を渡す）と読み込み
     if (!player) {
       player = new Player({
-        // engine/music-engine.wasm と engine/worklet.js の置き場
+        context: audioCtx,
         base: new URL("./node_modules/walzerjs/public/", import.meta.url),
         intensity: Number(slider.value),
         onProgress: (p) => {
-          status.textContent = `サンプル読み込み中… ${JSON.stringify(p)}`;
+          setStatus(
+            `サンプル読み込み中… ${p.done} / ${p.total} 件` +
+              (p.bytes ? `（${(p.bytes / 1024).toFixed(0)} KB取得）` : "") +
+              `\nAudioContext: ${audioCtx.state}`,
+            "loading",
+          );
         },
       });
-      await player.load(makeSong());
+    }
+    if (!loaded) {
+      setStatus("楽曲をコンパイルしてエンジンを読み込み中…", "loading");
+      await withTimeout(player.load(makeSong()), 30000, "エンジン読み込み（load）");
+      loaded = true;
       if (player.warnings.length) console.warn("warnings:", player.warnings);
       if (player.missing.length) console.warn("missing:", player.missing);
     }
-    await player.play();
-    status.textContent =
-      "再生中（8小節ループ）。強度スライダーで裏打ちスタブが出入りします。" +
-      (player.missing.length ? `\n読み込めなかった音: ${player.missing.join(", ")}` : "");
+
+    // 3) 再生開始
+    setStatus("再生開始中…", "loading");
+    if (playing === false && anchor.pos > 0) {
+      await player.resume();
+    } else {
+      await player.play(0);
+      anchor = { pos: 0, at: performance.now() };
+    }
+    playing = true;
     stopBtn.disabled = false;
+    setStatus(
+      `▶ 再生中（8小節ループ / BPM${BPM}）。コードチャートの青い所がいまのコードです。` +
+        (player.missing.length
+          ? `\n⚠ 読み込めなかった音: ${player.missing.join(", ")}（その音だけ鳴りません）`
+          : ""),
+      "playing",
+    );
+    startVisuals();
   } catch (err) {
     console.error(err);
-    status.textContent = `エラー: ${err?.message ?? err}`;
+    // 固まった Player は捨てて、次回クリックで作り直せるようにする
+    try { player?.dispose(); } catch {}
+    player = null;
+    loaded = false;
+    playing = false;
+    stopVisuals();
+    clearHighlights();
+    setStatus(
+      `✕ エラー: ${err?.message ?? err}\n` +
+        `AudioContext: ${audioCtx?.state ?? "なし"}。もう一度「▶ 再生」で再試行できます。`,
+      "error",
+    );
     playBtn.disabled = false;
   }
 });
 
 stopBtn.addEventListener("click", async () => {
   if (player) await player.pause();
-  status.textContent = "停止中。";
+  playing = false;
+  stopVisuals();
+  setStatus("■ 停止中。「▶ 再生」で続きから再開します。");
   playBtn.disabled = false;
   stopBtn.disabled = true;
 });
+
+// ---------- 視覚表示 ----------
+const meterData = new Uint8Array(2048);
+
+function updateStabLamp(barPhase, flash) {
+  const armed = Number(slider.value) >= 0.5;
+  stabLamp.classList.toggle("armed", armed);
+  stabLamp.classList.toggle("flash", armed && flash);
+  stabLamp.textContent = armed ? "裏打ちスタブ ON" : "裏打ちスタブ OFF（強度0.5未満）";
+  return armed;
+}
+
+function draw() {
+  if (!playing || !player) return;
+
+  // 位置: エンジン報告値をアンカーに補間
+  const reported = player.position();
+  const now = performance.now();
+  if (Math.abs(reported - anchor.pos) > 0.001) anchor = { pos: reported, at: now };
+  let pos = anchor.pos + (now - anchor.at) / 1000;
+  if (pos >= LOOP_SEC) pos %= LOOP_SEC;
+
+  const barFloat = pos / SEC_PER_BAR;
+  const barIdx = Math.floor(barFloat) % BAR_COUNT;
+  const barPhase = barFloat - Math.floor(barFloat); // 0..1（小節内）
+  const beatFloat = barPhase * BEATS_PER_BAR;
+  const beatIdx = Math.floor(beatFloat);
+  const kui = barPhase >= KUI_AT - 1e-4;
+
+  counterEl.innerHTML =
+    `小節 ${barIdx + 1} / ${BAR_COUNT}　拍 ${beatIdx + 1}` +
+    (kui ? ` <small>↪ 食い！次コード先取り中</small>` : "") +
+    ` <small>ループ ${player.loops() + 1}回目 / ${pos.toFixed(1)}秒</small>`;
+
+  barEls.forEach(({ bar, chords, kuiTag, progress }, i) => {
+    const isNow = i === barIdx;
+    bar.classList.toggle("now", isNow);
+    progress.style.width = isNow ? `${barPhase * 100}%` : "0%";
+    kuiTag.classList.toggle("flash", isNow && kui);
+    chords.forEach((c, half) => {
+      const active = isNow && !kui && (half === 0 ? barPhase < 0.5 : barPhase >= 0.5);
+      c.classList.toggle("now", active);
+      // 食い中は次小節の1拍目コードを黄で光らせる
+      const kuiTarget = kui && i === (barIdx + 1) % BAR_COUNT && half === 0;
+      c.classList.toggle("kui", kuiTarget);
+    });
+  });
+
+  beatEls.forEach((b, i) => b.classList.toggle("on", i === beatIdx));
+
+  // 裏打ちスタブ: 8分の裏（0.125, 0.375, 0.625, 0.875）直後で点滅
+  const eighthPhase = (barPhase * 8) % 1;
+  const stabFlash = Math.floor(barPhase * 8) % 2 === 1 && eighthPhase < 0.45;
+  updateStabLamp(barPhase, stabFlash);
+
+  // 出力レベルメーター（音が出ている証拠）
+  const analyser = player.analyser();
+  if (analyser) {
+    analyser.getByteTimeDomainData(meterData);
+    let sum = 0;
+    for (let i = 0; i < meterData.length; i++) {
+      const v = (meterData[i] - 128) / 128;
+      sum += v * v;
+    }
+    const rms = Math.sqrt(sum / meterData.length);
+    meterEl.style.width = `${Math.min(100, rms * 220)}%`;
+  }
+
+  rafId = requestAnimationFrame(draw);
+}
+
+function startVisuals() {
+  stopVisuals();
+  rafId = requestAnimationFrame(draw);
+}
+function stopVisuals() {
+  if (rafId !== null) cancelAnimationFrame(rafId);
+  rafId = null;
+  meterEl.style.width = "0%";
+}
+
+updateStabLamp(0, false);

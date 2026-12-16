@@ -5,14 +5,74 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Walzer本物エンジン試作-mu</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 2rem; background: #14161c; color: #e8eaf0; }
-  h1 { font-size: 1.3rem; }
-  button { font-size: 1rem; padding: .6rem 1.4rem; border-radius: .5rem; border: 0; cursor: pointer; }
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; margin: 1.5rem; background: #14161c; color: #e8eaf0; }
+  h1 { font-size: 1.3rem; margin: 0 0 .4rem; }
+  p { color: #aab3c5; margin: .3rem 0; }
+  button { font-size: 1.05rem; padding: .7rem 1.6rem; border-radius: .5rem; border: 0; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
   #play { background: #4f7cff; color: #fff; }
   #stop { background: #333a4a; color: #e8eaf0; }
-  label { display: block; margin-top: 1.2rem; }
+  label { display: block; margin-top: 1rem; }
   input[type=range] { width: min(420px, 90vw); }
-  #status { margin-top: 1rem; color: #aab3c5; white-space: pre-wrap; }
+
+  /* 大きな状態表示 */
+  #status {
+    margin: 1rem 0; padding: .9rem 1.1rem; border-radius: .6rem;
+    background: #1d2230; border: 2px solid #333a4a;
+    font-size: 1.15rem; font-weight: 600; white-space: pre-wrap; line-height: 1.5;
+  }
+  #status.loading { border-color: #b58900; }
+  #status.playing { border-color: #2ea043; }
+  #status.error   { border-color: #f85149; background: #2d1a1a; }
+
+  /* 小節・拍カウンター＋レベルメーター */
+  #counter { font-size: 2rem; font-weight: 700; font-variant-numeric: tabular-nums; margin: .6rem 0 .2rem; }
+  #counter small { font-size: 1rem; color: #aab3c5; font-weight: 400; }
+  #meterWrap { height: 18px; background: #232838; border-radius: 9px; overflow: hidden; max-width: 720px; }
+  #meter { height: 100%; width: 0%; background: linear-gradient(90deg, #2ea043, #d29922, #f85149); transition: width 60ms linear; }
+  #meterLabel { color: #aab3c5; font-size: .85rem; margin-top: .25rem; }
+
+  /* 拍ドット（裏打ちスネア=2・4拍目） */
+  #beats { display: flex; gap: .6rem; margin: .8rem 0; align-items: center; }
+  .beat {
+    width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+    background: #232838; color: #aab3c5; font-weight: 700; border: 2px solid #333a4a;
+  }
+  .beat.on { background: #4f7cff; color: #fff; border-color: #9db8ff; transform: scale(1.15); }
+  .beat.snare.on { background: #d29922; border-color: #f0c75e; }
+  #stabLamp {
+    margin-left: 1rem; padding: .35rem .8rem; border-radius: 999px;
+    background: #232838; color: #6b768c; border: 2px solid #333a4a; font-weight: 700;
+  }
+  #stabLamp.armed { color: #e8eaf0; border-color: #8957e5; }
+  #stabLamp.flash { background: #8957e5; color: #fff; }
+
+  /* コードチャート */
+  #chartWrap { position: relative; max-width: 980px; margin-top: 1rem; }
+  #chart { display: grid; grid-template-columns: repeat(4, 1fr); gap: .6rem; }
+  @media (max-width: 640px) { #chart { grid-template-columns: repeat(2, 1fr); } }
+  .bar {
+    background: #1a1f2b; border: 2px solid #2b3247; border-radius: .6rem;
+    padding: .55rem .6rem .65rem; position: relative; overflow: hidden;
+  }
+  .bar.now { border-color: #4f7cff; background: #1e2740; }
+  .bar .barNo { font-size: .75rem; color: #6b768c; margin-bottom: .35rem; }
+  .chords { display: flex; gap: .45rem; }
+  .chord {
+    flex: 1; text-align: center; padding: .55rem .1rem; border-radius: .45rem;
+    background: #232838; font-size: 1.15rem; font-weight: 700; color: #c9d1e0;
+    border: 2px solid transparent;
+  }
+  .chord small { display: block; font-size: .68rem; font-weight: 400; color: #6b768c; margin-top: .15rem; }
+  .chord.now { background: #4f7cff; color: #fff; border-color: #9db8ff; }
+  .chord.now small { color: #dbe6ff; }
+  .chord.kui { background: #b58900; color: #fff; border-color: #f0c75e; }
+  .kuiTag { margin-top: .45rem; font-size: .78rem; color: #d29922; min-height: 1em; }
+  .kuiTag.flash { color: #fff; background: #b58900; border-radius: .3rem; padding: 0 .3rem; }
+  /* 小節内の進行バー */
+  .barProgress { position: absolute; left: 0; bottom: 0; height: 5px; width: 0%; background: #4f7cff; }
+  .legend { color: #6b768c; font-size: .85rem; margin-top: .7rem; line-height: 1.6; }
 </style>
 <script type="importmap">
 { "imports": { "walzerjs": "./node_modules/walzerjs/dist-lib/index.js" } }
@@ -21,12 +81,33 @@
 <body>
 <h1>Walzer本物エンジン試作-mu</h1>
 <p>本物のRust/WASMエンジン（walzerjs 0.2.0）で再生します。8小節ループ、BPM112、小節内コードチェンジ＋食い（4拍目裏）＋裏打ちスタブ（強度0.5以上）。</p>
-<p>進行: Am7–Dm7 | G7–Cmaj7 | Fmaj7–Bm7b5 | E7–Am7 | Am7–Dm7 | G7–Cmaj7 | Fmaj7–E7 | E7–Am7</p>
+
+<div id="status">未再生。▶再生を押すとエンジンとサンプルを読み込みます。</div>
+
 <button id="play">▶ 再生</button>
 <button id="stop" disabled>■ 停止</button>
-<label>強度（intensity）: <span id="ival">0.70</span><br>
+<label>強度（intensity）: <span id="ival">0.70</span>（0.50以上で裏打ちスタブが入ります）<br>
 <input id="intensity" type="range" min="0" max="1" step="0.01" value="0.7"></label>
-<div id="status">未再生。再生ボタンでエンジンとサンプルを読み込みます（初回はネットワーク取得あり）。</div>
+
+<div id="counter">小節 – / 8　拍 – <small>ループ 0回目</small></div>
+<div id="meterWrap"><div id="meter"></div></div>
+<div id="meterLabel">出力レベル（analyser）: 音が出ていればここが動きます</div>
+
+<div id="beats">
+  <div class="beat" data-beat="0">1</div>
+  <div class="beat snare" data-beat="1">2</div>
+  <div class="beat" data-beat="2">3</div>
+  <div class="beat snare" data-beat="3">4</div>
+  <div id="stabLamp">裏打ちスタブ OFF</div>
+</div>
+
+<div id="chartWrap"><div id="chart"></div></div>
+<p class="legend">
+  青＝いま鳴っているコード（各小節 1拍目→3拍目でチェンジ）／
+  黄＝食い：4拍目裏（小節の最後の16分）で次小節のコードを先取り／
+  拍ドットの黄＝裏打ちスネア（2・4拍目）／紫ランプ＝裏打ちスタブ（8分の裏、強度0.5以上）
+</p>
+
 <script type="module" src="./app-mu.js"></script>
 </body>
 </html>

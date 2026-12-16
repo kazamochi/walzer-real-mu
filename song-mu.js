@@ -25,6 +25,14 @@ const roots = [
   ["e2", "a1", "a1"],
 ];
 
+// 視覚表示用メタデータ（app-mu.js のコードチャート／プレイヘッドと共有）
+export const BPM = 112;
+export const BAR_COUNT = 8;
+export const BEATS_PER_BAR = 4;
+// 各小節 [1拍目コード, 3拍目コード, 4拍目裏で食う次コード]
+export const CHART = bars;
+export const ROOTS = roots;
+
 export function makeSong() {
   // キーズ: 1拍目コードA、3拍目コードB、4拍目裏（0.9375小節）で次小節コードを食い
   const keysPat =
