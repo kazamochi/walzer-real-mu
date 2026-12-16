@@ -6,7 +6,19 @@
 <title>Walzer本物エンジン試作-mu</title>
 <style>
   :root { color-scheme: dark; }
-  body { font-family: system-ui, sans-serif; margin: 1.5rem; background: #14161c; color: #e8eaf0; }
+  body { font-family: system-ui, sans-serif; margin: 1.5rem; padding-bottom: 7.5rem; background: #14161c; color: #e8eaf0; }
+  /* 再生/停止は画面下部に固定。自動スクロールでコード表示に張り付いても
+     いつでも押せる（mochi指摘: 停止するのが苦労する） */
+  #transport {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
+    display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem;
+    padding: .7rem 1rem calc(.7rem + env(safe-area-inset-bottom));
+    background: #1a1f2bee; border-top: 2px solid #333a4a;
+    backdrop-filter: blur(6px);
+  }
+  #transport button { font-size: 1.15rem; padding: .8rem 2rem; }
+  #transport label { margin: 0; }
+  #transportNote { color: #aab3c5; font-size: .85rem; }
   h1 { font-size: 1.3rem; margin: 0 0 .4rem; }
   p { color: #aab3c5; margin: .3rem 0; }
   button { font-size: 1.05rem; padding: .7rem 1.6rem; border-radius: .5rem; border: 0; cursor: pointer; }
@@ -89,6 +101,8 @@
     padding: .55rem .6rem .65rem; position: relative; overflow: hidden;
     /* 一曲通し（100小節超）でも画面外カードの描画を省く */
     content-visibility: auto; contain-intrinsic-size: auto 185px;
+    /* 自動スクロール時に下部固定バーへ隠れない */
+    scroll-margin-bottom: 8.5rem; scroll-margin-top: 1rem;
   }
   .bar { transition: border-color .12s, background .12s, transform .12s; }
   .bar.now { border-color: #4f7cff; background: #1e2740; box-shadow: 0 0 0 2px #4f7cff55, 0 6px 18px #0008; transform: translateY(-2px); }
@@ -170,15 +184,18 @@ WAV保存は16bit/44.1kHzステレオで、長い曲ほどファイルが大き�
 
 <div id="status">未再生。▶再生を押すとエンジンとサンプルを読み込みます。</div>
 
+<div id="transport">
 <button id="play">▶ 再生</button>
 <button id="stop" disabled>■ 停止</button>
+<label><input id="autoScroll" type="checkbox" checked> 再生位置へ自動スクロール</label>
+<span id="transportNote">スペースキーでも再生/停止できます</span>
+</div>
 <div style="margin-top:1rem">
   再生モード:
   <label style="display:inline-block;margin:0 .8rem 0 .4rem"><input type="radio" name="playMode" value="accomp" checked> 伴奏再生（解析した進行を鳴らす）</label>
   <label style="display:inline-block;margin:0"><input type="radio" name="playMode" value="original"> 元音源再生（元の曲を流して進行を追う）</label>
 </div>
 <p id="originalInfo" style="font-size:.9rem">元音源: なし（音声ファイルを解析すると、元の曲を流しながら進行を追えます）</p>
-<label style="display:inline-block;margin-right:1rem"><input id="autoScroll" type="checkbox" checked> 再生位置へ自動スクロール</label>
 <label>元音源のずれ調整（秒） <input id="offsetInput" type="number" step="0.1" min="-30" max="30" value="0" style="width:6rem;padding:.4rem">
 <small style="color:#aab3c5">+でチャート表示を進めます。イントロ等で小節頭がずれる時に合わせてください</small></label>
 <div style="margin-top:1rem">

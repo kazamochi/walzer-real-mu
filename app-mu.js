@@ -32,6 +32,8 @@ const slider = $("intensity");
 const ival = $("ival");
 const counterEl = $("counter");
 const meterEl = $("meter");
+const autoScrollEl = $("autoScroll");
+const transportNoteEl = $("transportNote");
 
 // 取り込みで変わる現在曲の状態
 let curBars = CHART.map(([a, b]) => [a, b]);
@@ -416,6 +418,45 @@ stopBtn.addEventListener("click", async () => {
   stopBtn.disabled = true;
 });
 
+// ---------- いつでも止められる操作（下部固定バー＋スペースキー） ----------
+// mochi指摘: 再生が始まると自動スクロールで画面がコード表示に張り付き、
+// 停止ボタンまで戻るのが苦労する。ボタンは下部固定（index.html #transport）。
+const isFormTarget = (el) =>
+  el && (el.isContentEditable ||
+    ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
+
+// スペースキーで再生/停止（入力欄・選択欄にフォーカスがある時は除く。
+// ボタンにフォーカスがある時はブラウザ標準のボタン操作に任せて二重発火を防ぐ）
+window.addEventListener("keydown", (e) => {
+  if (e.code !== "Space" || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (isFormTarget(e.target) || e.target?.tagName === "BUTTON") return;
+  e.preventDefault(); // ページスクロールを止める
+  if (!stopBtn.disabled) stopBtn.click();
+  else if (!playBtn.disabled) playBtn.click();
+});
+
+// 手動スクロールしたら自動スクロールを止める（勝手に引き戻されない）。
+// 再開は下部固定バーのチェックを入れ直すだけ。プログラムによる
+// scrollIntoView では wheel/touchmove は発火しないので誤検知しない。
+function suspendAutoScrollByUser() {
+  if (!playing || !autoScrollEl?.checked) return;
+  autoScrollEl.checked = false;
+  if (transportNoteEl)
+    transportNoteEl.textContent =
+      "手動スクロールで自動スクロールを止めました（チェックで再開／スペースキーで停止）";
+}
+window.addEventListener("wheel", suspendAutoScrollByUser, { passive: true });
+window.addEventListener("touchmove", suspendAutoScrollByUser, { passive: true });
+window.addEventListener("keydown", (e) => {
+  if (isFormTarget(e.target)) return;
+  if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown"].includes(e.key))
+    suspendAutoScrollByUser();
+});
+autoScrollEl?.addEventListener("change", () => {
+  if (autoScrollEl.checked && transportNoteEl)
+    transportNoteEl.textContent = "スペースキーでも再生/停止できます";
+});
+
 // ---------- 視覚表示 ----------
 const meterData = new Uint8Array(2048);
 
@@ -526,7 +567,7 @@ function drawAt(totalPos, wrap) {
     if (lastDrawnBar >= 0) resetBarVisual(lastDrawnBar);
     lastDrawnBar = nowBar;
     // 一曲通し再生では現在小節が見えるよう自動スクロール（切替可）
-    if (nowBar >= 0 && playing && $("autoScroll")?.checked)
+    if (nowBar >= 0 && playing && autoScrollEl?.checked)
       barEls[nowBar].bar.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
   if (kuiTarget !== lastKuiTarget) {

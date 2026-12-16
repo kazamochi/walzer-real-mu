@@ -222,3 +222,11 @@ python3 -m http.server 8765
 - 検証（test-kui-mu.mjs新規）: 食いあり/なし/混在/7th系/0.5拍前倒しの合成音源5種・35境界で35/35正解、前倒し量の平均誤差0.01〜0.02拍。
 - 限界: BPM推定・拍位置（曲頭＝1小節頭の前提）がずれると判別も崩れる。同じコードが続く境界は判別不可。コード解析が外れた境界では当てにならない。既存の描画音源（弱い食い＋リバーブ＋ドラム入り、BPM112）では同一コード5境界を除く10境界中1境界しか食いを検出できなかった（変化がなだらかで後ろに寄る）。実曲精度は未確認。
 - 未確認: ブラウザ実機での判別表示・伴奏の食い有無の音。GitHub Pages反映は親経由（index.html/app-mu.js/analyze-mu.js/synth-mu.js/song-mu.js/kui-mu.js新規/README-mu.md）。
+
+## 再生/停止UI（2026-12-16）
+- mochi「再生始めたら画面がコードに張り付いて停止するのが苦労する。再生停止はいつでもできるようにするべき」。
+- 再生/停止ボタンと自動スクロール切替を画面下部の固定バー（index.html #transport、position:fixed、safe-area対応）に移動。自動スクロールでコード表示に張り付いていてもいつでも押せる。本文には下部余白（padding-bottom）を付け、小節カードには scroll-margin-bottom を付けて固定バーに隠れないようにした。
+- 手動スクロール（ホイール／タッチ／PageUp・PageDown等）したら自動スクロールを自動でOFFにし、固定バーにその旨を表示。再開は固定バーのチェックを入れ直すだけ（プログラムによるscrollIntoViewではwheel/touchmoveが発火しないため誤検知しない）。
+- スペースキーで再生/停止（入力欄・テキストエリア・選択欄・contentEditableにフォーカスがある時は除く。ボタンにフォーカスがある時は標準のボタン操作に任せ二重発火を防ぐ）。
+- 検証: node --check app-mu.js 通過、index.html内の id="autoScroll" が1件・play/stop/transport が各1件であることをgrep確認。
+- 未確認: ブラウザ実機での固定バーの見え方・スペースキー・手動スクロール停止の挙動。GitHub Pages反映は親経由（index.html/app-mu.js/README-mu.md）。
