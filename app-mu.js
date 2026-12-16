@@ -16,7 +16,8 @@
 //       失敗時は Player を破棄して再試行できる状態に戻す。
 //    4. 読み込みの各段階と context.state を画面に大きく表示する。
 import { Player } from "walzerjs";
-import { makeSong, BPM, BAR_COUNT, BEATS_PER_BAR, CHART } from "./song-mu.js";
+import { makeSong, makeSongFromBars, BPM, BEATS_PER_BAR, CHART } from "./song-mu.js";
+import { analyzeChords, estimateBpm, parseChordText } from "./analyze-mu.js";
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $("status");
@@ -27,24 +28,33 @@ const ival = $("ival");
 const counterEl = $("counter");
 const meterEl = $("meter");
 
-const SEC_PER_BEAT = 60 / BPM;
-const SEC_PER_BAR = SEC_PER_BEAT * BEATS_PER_BAR;
-const LOOP_SEC = SEC_PER_BAR * BAR_COUNT;
+// 取り込みで変わる現在曲の状態
+let curBars = CHART.map(([a, b]) => [a, b]);
+let curBpm = BPM;
+let curInstrument = "keys";
+let isDefaultSong = true;
+const secPerBar = () => (60 / curBpm) * BEATS_PER_BAR;
+const loopSec = () => secPerBar() * curBars.length;
 const KUI_AT = 0.9375; // 小節内の食い位置（4拍目裏＝最後の16分）
 
 // ---------- コードチャート構築 ----------
 const chartEl = $("chart");
-const barEls = [];
-CHART.forEach(([a, b, next], i) => {
-  const bar = document.createElement("div");
-  bar.className = "bar";
-  const cells = [1, 2, 3, 4].map((n) => `
+let barEls = [];
+function buildChart() {
+  chartEl.innerHTML = ""; barEls = [];
+  curBars.forEach((chordsInBar, i) => {
+    const a = chordsInBar[0];
+    const b = chordsInBar[Math.min(1, chordsInBar.length - 1)];
+    const next = curBars[(i + 1) % curBars.length][0];
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    const cells = [1, 2, 3, 4].map((n) => `
       <div class="beatCell${n % 2 === 0 ? " snare" : ""}" data-beat="${n - 1}">
         <span class="num">${n}</span><span class="ura"></span>
         ${n % 2 === 0 ? '<span class="snareTag">スネア</span>' : ""}
         ${n === 4 ? '<span class="kuiZone">食い↪</span>' : ""}
       </div>`).join("");
-  bar.innerHTML = `
+    bar.innerHTML = `
     <div class="barNo">${i + 1}小節目</div>
     <div class="chords">
       <div class="chord" data-half="0">${a}<small>1拍目</small></div>
@@ -53,18 +63,15 @@ CHART.forEach(([a, b, next], i) => {
     <div class="timeline">${cells}<div class="playhead"></div></div>
     <div class="kuiBanner">↪ 4拍目末尾で食って ${next} へ</div>
     <div class="barProgress"></div>`;
-  chartEl.appendChild(bar);
-  barEls.push({
-    bar,
-    chords: [...bar.querySelectorAll(".chord")],
-    cells: [...bar.querySelectorAll(".beatCell")],
-    uras: [...bar.querySelectorAll(".ura")],
-    kuiZone: bar.querySelector(".kuiZone"),
-    kuiBanner: bar.querySelector(".kuiBanner"),
-    playhead: bar.querySelector(".playhead"),
-    progress: bar.querySelector(".barProgress"),
+    chartEl.appendChild(bar);
+    barEls.push({ bar, chords: [...bar.querySelectorAll(".chord")],
+      cells: [...bar.querySelectorAll(".beatCell")], uras: [...bar.querySelectorAll(".ura")],
+      kuiZone: bar.querySelector(".kuiZone"), kuiBanner: bar.querySelector(".kuiBanner"),
+      playhead: bar.querySelector(".playhead"), progress: bar.querySelector(".barProgress") });
   });
-});
+  counterEl.innerHTML = `小節 – / ${curBars.length}　拍 – <small>ループ 0回目</small>`;
+}
+buildChart();
 
 function setStatus(text, kind = "") {
   statusEl.textContent = text;
@@ -180,7 +187,7 @@ playBtn.addEventListener("click", async () => {
     }
     if (!loaded) {
       setStatus("楽曲をコンパイルしてエンジンを読み込み中…", "loading");
-      await withTimeout(player.load(makeSong()), 30000, "エンジン読み込み（load）");
+      await withTimeout(player.load(makeSongFromBars(curBars, curBpm, curInstrument)), 30000, "エンジン読み込み（load）");
       loaded = true;
       if (player.warnings.length) console.warn("warnings:", player.warnings);
       if (player.missing.length) console.warn("missing:", player.missing);
@@ -197,7 +204,7 @@ playBtn.addEventListener("click", async () => {
     playing = true;
     stopBtn.disabled = false;
     setStatus(
-      `▶ 再生中（8小節ループ / BPM${BPM}）。コードチャートの青い所がいまのコードです。` +
+      `▶ 再生中（${curBars.length}小節ループ / BPM${curBpm}）。コードチャートの青い所がいまのコードです。` +
         (player.missing.length
           ? `\n⚠ 読み込めなかった音: ${player.missing.join(", ")}（その音だけ鳴りません）`
           : ""),
@@ -208,7 +215,7 @@ playBtn.addEventListener("click", async () => {
     console.error(err);
     // AudioWorklet が使えない環境では、本物エンジンで事前描画した
     // 同じ曲の mp3 に切り替える（チャート表示はそのまま同期）。
-    if (/AudioWorklet|エンジン読み込み/.test(String(err?.message ?? err))) {
+    if (isDefaultSong && /AudioWorklet|エンジン読み込み/.test(String(err?.message ?? err))) {
       try { player?.dispose(); } catch {}
       player = null; loaded = false;
       fallbackAudio ??= Object.assign(new Audio("./walzer-real-mu.mp3"), { loop: true });
@@ -256,7 +263,7 @@ function draw() {
 
   if (fallbackMode && fallbackAudio) {
     const t = fallbackAudio.currentTime;
-    drawAt(t % LOOP_SEC, Math.floor(t / LOOP_SEC));
+    drawAt(t % loopSec(), Math.floor(t / loopSec()));
     rafId = requestAnimationFrame(draw);
     return;
   }
@@ -265,7 +272,7 @@ function draw() {
   const now = performance.now();
   if (Math.abs(reported - anchor.pos) > 0.001) anchor = { pos: reported, at: now };
   let pos = anchor.pos + (now - anchor.at) / 1000;
-  if (pos >= LOOP_SEC) pos %= LOOP_SEC;
+  if (pos >= loopSec()) pos %= loopSec();
   drawAt(pos, player.loops());
   // 出力レベルメーター（音が出ている証拠）
   const analyser = player.analyser();
@@ -284,15 +291,15 @@ function draw() {
 
 function drawAt(pos, loops) {
 
-  const barFloat = pos / SEC_PER_BAR;
-  const barIdx = Math.floor(barFloat) % BAR_COUNT;
+  const barFloat = pos / secPerBar();
+  const barIdx = Math.floor(barFloat) % curBars.length;
   const barPhase = barFloat - Math.floor(barFloat); // 0..1（小節内）
   const beatFloat = barPhase * BEATS_PER_BAR;
   const beatIdx = Math.floor(beatFloat);
   const kui = barPhase >= KUI_AT - 1e-4;
 
   counterEl.innerHTML =
-    `小節 ${barIdx + 1} / ${BAR_COUNT}　拍 ${beatIdx + 1}` +
+    `小節 ${barIdx + 1} / ${curBars.length}　拍 ${beatIdx + 1}` +
     (kui ? ` <small>↪ 食い！次コード先取り中</small>` : "") +
     ` <small>ループ ${loops + 1}回目 / ${pos.toFixed(1)}秒</small>`;
 
@@ -303,8 +310,8 @@ function drawAt(pos, loops) {
     e.progress.style.width = isNow ? `${barPhase * 100}%` : "0%";
     e.playhead.style.left = `${barPhase * 100}%`;
     e.kuiBanner.classList.toggle("flash", isNow && kui);
-    if (isNow && kui) e.kuiBanner.textContent = `↪ ここで食ってる！ ${CHART[(barIdx + 1) % BAR_COUNT][0]} を先取り中`;
-    else e.kuiBanner.textContent = `↪ 4拍目末尾で食って ${CHART[i][2]} へ`;
+    if (isNow && kui) e.kuiBanner.textContent = `↪ ここで食ってる！ ${curBars[(barIdx + 1) % curBars.length][0]} を先取り中`;
+    else e.kuiBanner.textContent = `↪ 4拍目末尾で食って ${curBars[(i + 1) % curBars.length][0]} へ`;
     e.kuiZone.classList.toggle("on", isNow && kui);
     e.cells.forEach((cell, beat) => {
       cell.classList.toggle("on", isNow && beat === beatIdx);
@@ -315,7 +322,7 @@ function drawAt(pos, loops) {
     e.chords.forEach((c, half) => {
       const active = isNow && !kui && (half === 0 ? barPhase < 0.5 : barPhase >= 0.5);
       c.classList.toggle("now", active);
-      const kuiTarget = kui && i === (barIdx + 1) % BAR_COUNT && half === 0;
+      const kuiTarget = kui && i === (barIdx + 1) % curBars.length && half === 0;
       c.classList.toggle("kui", kuiTarget);
     });
   });
@@ -331,3 +338,49 @@ function stopVisuals() {
   meterEl.style.width = "0%";
 }
 
+
+// ---------- 取り込み ----------
+async function setSong(bars, bpm, info) {
+  if (!bars.length) { setStatus("✕ コードが読み取れませんでした。", "error"); return; }
+  if (playing) stopBtn.click();
+  curBars = bars; curBpm = bpm; isDefaultSong = false;
+  $("bpmInput").value = bpm;
+  $("songInfo").textContent = info;
+  loaded = false; anchor = { pos: 0, at: 0 };
+  buildChart();
+  setStatus(`取り込み完了: ${bars.length}小節 / BPM${bpm}。「▶ 再生」で鳴らします。`);
+}
+$("importTextBtn").addEventListener("click", () => {
+  const bars = parseChordText($("chordText").value);
+  setSong(bars, Number($("bpmInput").value) || 112, `テキスト取り込み: ${bars.length}小節`);
+});
+$("bpmInput").addEventListener("change", () => { curBpm = Number($("bpmInput").value) || 112; loaded = false; });
+$("instrument").addEventListener("change", (e) => { curInstrument = e.target.value; loaded = false; });
+$("ytBtn").addEventListener("click", () => {
+  const m = $("ytUrl").value.match(/(?:v=|youtu\.be\/|shorts\/)([\w-]{11})/);
+  if (!m) { setStatus("✕ YouTube URLから動画IDが読み取れませんでした。", "error"); return; }
+  $("ytEmbed").innerHTML = `<iframe width="560" height="315" style="max-width:92vw" src="https://www.youtube-nocookie.com/embed/${m[1]}" title="YouTube" frameborder="0" allowfullscreen></iframe>`;
+  setStatus("動画を表示しました。音声の直接取得は規約・CORSでできないため、解析は手元の音声ファイルかコード進行テキストで取り込んでください。");
+});
+$("audioFile").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  setStatus(`解析中… ${file.name}`, "loading");
+  try {
+    audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
+    const buf = await audioCtx.decodeAudioData(await file.arrayBuffer());
+    const sr = 22050, ratio = buf.sampleRate / sr;
+    const mono = new Float32Array(Math.floor(buf.length / ratio));
+    for (let i = 0; i < mono.length; i++) {
+      let v = 0;
+      for (let ch = 0; ch < buf.numberOfChannels; ch++) v += buf.getChannelData(ch)[Math.floor(i * ratio)];
+      mono[i] = v / buf.numberOfChannels;
+    }
+    const bpm = estimateBpm(mono, sr);
+    const { bars, key, meanScore } = analyzeChords(mono, sr, bpm);
+    await setSong(bars, bpm,
+      `${file.name}: 推定BPM${bpm} / キー推定 ${key} / 照合スコア ${meanScore.toFixed(2)}（1に近いほど自信あり。外れることもあります）`);
+  } catch (err) {
+    setStatus(`✕ 解析エラー: ${err?.message ?? err}`, "error");
+  }
+});

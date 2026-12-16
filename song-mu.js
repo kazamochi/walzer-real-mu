@@ -72,3 +72,42 @@ export function makeSong() {
 }
 
 export default makeSong();
+
+// 取り込んだ進行（bars: [[コード,...],...]）から曲を作る
+// 食い: 4拍目末尾で次小節頭コードを先取り / 裏打ちスネア+スタブは既存パターン
+const ROOT_PC = { C:0,"C#":1,Db:1,D:2,"D#":3,Eb:3,E:4,F:5,"F#":6,Gb:6,G:7,"G#":8,Ab:8,A:9,"A#":10,Bb:10,B:11 };
+export function chordRootNote(chordName) {
+  const m = chordName.match(/^([A-G](?:#|b)?)/);
+  if (!m) return "c2";
+  const pc = ROOT_PC[m[1]] ?? 0;
+  const names = ["c","c#","d","d#","e","f","f#","g","g#","a","a#","b"];
+  return names[pc] + (pc >= 7 ? "1" : "2");
+}
+export function makeSongFromBars(barsIn, bpm = 112, instrument = "keys") {
+  const bars = barsIn.map((b) => (b.length ? b : ["C"]));
+  const n = bars.length;
+  const head = (i) => bars[((i % n) + n) % n][0];
+  const keysPat = "<" + bars.map((b, i) => {
+    const next = head(i + 1);
+    if (b.length >= 4) return `[${b[0]} ${b[1]} ${b[2]} [${b[3]} ~ ~ ${next}]]`;
+    if (b.length === 3) return `[${b[0]} ~ ${b[1]} [${b[2]} ~ ~ ${next}]]`;
+    if (b.length === 2) return `[${b[0]} ~ ${b[1]} [~ ~ ~ ${next}]]`;
+    return `[${b[0]} ~ ${b[0]} [~ ~ ~ ${next}]]`;
+  }).join(" ") + ">";
+  const keys = chord(keysPat).voicing().sound(instrument).gain(0.09).room(0.35);
+  const bassPat = "<" + bars.map((b, i) => {
+    const a = chordRootNote(b[0]), c = chordRootNote(b[Math.min(1, b.length - 1)]), nx = chordRootNote(head(i + 1));
+    return `[[${a} ~ ~ ${a}] [~ ~ ${a} ~] [${c} ~ ~ ${c}] [~ ~ ~ ${nx}]]`;
+  }).join(" ") + ">";
+  const bass = note(bassPat).sound("bass").gain(0.22).duck(0.35);
+  const kick = sound("[bd ~ ~ ~][~ ~ ~ bd][~ ~ bd ~][~ ~ ~ ~]").gain(0.9);
+  const snare = sound("[~ ~ ~ ~][sd ~ ~ ~][~ ~ ~ ~][sd ~ ~ sd]").gain(0.7);
+  const hat = sound("[hh ~ hh ~][hh ~ hh ~][hh ~ hh ~][hh ~ hh oh]").gain(0.35);
+  const drums = stack(kick, snare, hat);
+  const stabPat = "<" + bars.map((b, i) => {
+    const a = b[0], c = b[Math.min(1, b.length - 1)], nx = head(i + 1);
+    return `[[~ ${a}] [~ ${a}] [~ ${c}] [~ ${nx}]]`;
+  }).join(" ") + ">";
+  const stab = chord(stabPat).voicing().sound(instrument).gain(0.05).room(0.25);
+  return song({ title: "Imported Mu", bpm, bars: n, seed: 7 }, { drums, bass, keys, 0.5: { stab } });
+}

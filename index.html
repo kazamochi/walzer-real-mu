@@ -107,7 +107,25 @@
 </head>
 <body>
 <h1>Walzer本物エンジン試作-mu</h1>
-<p>本物のRust/WASMエンジン（walzerjs 0.2.0）で再生します。8小節ループ、BPM112、小節内コードチェンジ＋食い（4拍目裏）＋裏打ちスタブ（強度0.5以上）。</p>
+<p>本物のRust/WASMエンジン（walzerjs 0.2.0）で再生します。小節内コードチェンジ＋食い（4拍目裏）＋裏打ちスタブ（強度0.5以上）。</p>
+<section id="importBox" style="background:#1a1f2b;border:1px solid #2b3247;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
+<h2 style="font-size:1.05rem;margin:.1rem 0 .6rem">曲を取り込む（自前解析）</h2>
+<p style="font-size:.9rem">YouTubeの音声を直接ダウンロードして解析することは、YouTubeの規約とブラウザの制限（CORS）でできません。URLを貼ると参照用に動画を埋め込みます。解析は手元の音声ファイル（mp3/wav等）を読み込んで行います。コード進行テキストの貼り付けでも取り込めます。</p>
+<label>YouTube URL（参照用）<br><input id="ytUrl" type="url" placeholder="https://www.youtube.com/watch?v=..." style="width:min(560px,90vw);padding:.5rem"></label>
+<button id="ytBtn" type="button">動画を表示</button>
+<div id="ytEmbed" style="margin-top:.6rem"></div>
+<label>音声ファイルからコード解析<br><input id="audioFile" type="file" accept="audio/*"></label>
+<label>コード進行テキスト（例: | Am7 Dm7 | G7 Cmaj7 | ／小節番号付きコピペも可）<br>
+<textarea id="chordText" rows="4" style="width:min(720px,92vw)" placeholder="| Am7 Dm7 | G7 Cmaj7 | Fmaj7 Bm7b5 | E7 Am7 |"></textarea></label>
+<button id="importTextBtn" type="button">テキストを取り込む</button>
+<label>BPM <input id="bpmInput" type="number" min="40" max="240" value="112" style="width:6rem;padding:.4rem"></label>
+<label>楽器 <select id="instrument" style="padding:.45rem">
+<option value="keys">keys（エレピ系）</option><option value="piano">piano</option>
+<option value="pad">pad（ストリングス系）</option><option value="sawtooth">sawtooth</option>
+<option value="square">square</option><option value="triangle">triangle</option><option value="sine">sine</option>
+</select></label>
+<p id="songInfo" style="font-weight:600"></p>
+</section>
 
 <div id="status">未再生。▶再生を押すとエンジンとサンプルを読み込みます。</div>
 
