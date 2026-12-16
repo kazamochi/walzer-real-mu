@@ -17,8 +17,7 @@ jobs:
             rm -rf walzer-real-mu
           fi
           rm -rf __MACOSX
-          rm -f walzer-real-mu.zip .github/workflows/unzip.yml
-          find . -path ./.git -prune -o -name .DS_Store -type f -print -delete
+          rm -f walzer-real-mu.zip .github/workflows/unzip.yml .DS_Store
           touch .nojekyll
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
