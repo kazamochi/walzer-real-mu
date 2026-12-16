@@ -213,7 +213,8 @@ export function decodeFrames(probs, frameCount) {
 export function framesToBars(idx, conf, bpm, maxBars = 32) {
   const barSec = (60 / bpm) * 4;
   const durSec = idx.length * FRAME_SEC;
-  const totalBars = Math.min(maxBars, Math.floor(durSec / barSec));
+  // 1小節に満たない短い音声でも0件にせず、部分小節として1小節扱う
+  const totalBars = Math.min(maxBars, Math.max(1, Math.floor(durSec / barSec)));
   const bars = [], scores = [];
   let last = "C";
   for (let b = 0; b < totalBars; b++) {

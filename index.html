@@ -110,9 +110,9 @@
 <p>本物のRust/WASMエンジン（walzerjs 0.2.0）で再生します。小節内コードチェンジ＋食い（4拍目裏）＋裏打ちスタブ（強度0.5以上）。</p>
 <section id="importBox" style="background:#1a1f2b;border:1px solid #2b3247;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
 <h2 style="font-size:1.05rem;margin:.1rem 0 .6rem">曲を取り込む（BTCモデル解析）</h2>
-<p style="font-size:.9rem">手元の音声ファイル（mp3/wav等）を読み込んで、BTCコード認識モデル（初回のみ約13MB取得）で解析します。失敗時は自前の簡易解析に切り替わります。コード進行テキストの貼り付けでも取り込めます。</p>
+<p style="font-size:.9rem">手元の音声ファイル（mp3/wav/m4a（AAC）等）を読み込んで、BTCコード認識モデル（初回のみ約13MB取得）で解析します。失敗時は自前の簡易解析に切り替わります。コード進行テキストの貼り付けでも取り込めます。※ALAC（Appleロスレス）のm4aはブラウザでデコードできません。</p>
 <p style="font-size:.8rem;color:#aab3c5">BTCモデルの重みは学習データ（CC BY-NC-SA）由来でライセンスが不透明なため、個人利用・非商用の範囲で使ってください。</p>
-<label>音声ファイルからコード解析<br><input id="audioFile" type="file" accept="audio/*"></label>
+<label>音声ファイルからコード解析<br><input id="audioFile" type="file" accept="audio/*,.m4a,.mp3,.wav,.ogg,.flac,.aac"></label>
 <label>コード進行テキスト（例: | Am7 Dm7 | G7 Cmaj7 | ／小節番号付きコピペも可）<br>
 <textarea id="chordText" rows="4" style="width:min(720px,92vw)" placeholder="| Am7 Dm7 | G7 Cmaj7 | Fmaj7 Bm7b5 | E7 Am7 |"></textarea></label>
 <button id="importTextBtn" type="button">テキストを取り込む</button>

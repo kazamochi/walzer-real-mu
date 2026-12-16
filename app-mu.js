@@ -17,7 +17,7 @@
 //    4. 読み込みの各段階と context.state を画面に大きく表示する。
 import { Player } from "walzerjs";
 import { makeSong, makeSongFromBars, BPM, BEATS_PER_BAR, CHART } from "./song-mu.js";
-import { analyzeChords, estimateBpm, parseChordText } from "./analyze-mu.js";
+import { analyzeChords, estimateBpm, parseChordText, detectAudioCodec } from "./analyze-mu.js";
 import { analyzeBtc } from "./btc-mu.js";
 
 const $ = (id) => document.getElementById(id);
@@ -359,31 +359,87 @@ $("bpmInput").addEventListener("change", () => { curBpm = Number($("bpmInput").v
 $("instrument").addEventListener("change", (e) => { curInstrument = e.target.value; loaded = false; });
 $("audioFile").addEventListener("change", async (e) => {
   const file = e.target.files[0];
+  e.target.value = ""; // 同じファイルを選び直しても再実行できるように
   if (!file) return;
-  setStatus(`解析中… ${file.name}`, "loading");
+  const fmtMB = (n) => `${(n / 1048576).toFixed(1)}MB`;
+  const fileInfo = `${file.name}（${file.type || "MIME不明"}, ${fmtMB(file.size)}）`;
+  let stage = "ファイル読み込み";
+  let detail = fileInfo;
   try {
+    setStatus(`解析中… ${fileInfo}\n段階: ${stage}`, "loading");
+    const bytes = await file.arrayBuffer();
+    // moovボックスが末尾にあるm4aもあるため全体を見る（コピーはしない）
+    const codec = detectAudioCodec(new Uint8Array(bytes));
+    detail = `${fileInfo} / 形式判定: ${codec.label}`;
+    // デコード（m4a=AACはChrome可、ALACは不可）。失敗時はOfflineAudioContextでも試す
+    stage = "音声デコード";
+    setStatus(`解析中… ${detail}\n段階: ${stage}`, "loading");
     audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
-    const buf = await audioCtx.decodeAudioData(await file.arrayBuffer());
-    const sr = 22050, ratio = buf.sampleRate / sr;
-    const mono = new Float32Array(Math.floor(buf.length / ratio));
-    for (let i = 0; i < mono.length; i++) {
-      let v = 0;
-      for (let ch = 0; ch < buf.numberOfChannels; ch++) v += buf.getChannelData(ch)[Math.floor(i * ratio)];
-      mono[i] = v / buf.numberOfChannels;
-    }
-    const bpm = estimateBpm(mono, sr);
+    let buf;
     try {
+      buf = await audioCtx.decodeAudioData(bytes.slice(0));
+    } catch (err1) {
+      try {
+        buf = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(bytes.slice(0));
+      } catch {
+        const hint = codec.codec === "alac"
+          ? "中身がALAC（Appleロスレス）のm4aはChromeでデコードできません。mp3 / wav / AACのm4aに変換してください。"
+          : "ブラウザがこの形式をデコードできませんでした。mp3 / wav / AACのm4aで試してください。";
+        throw new Error(`デコード失敗（${codec.label}）: ${err1?.message ?? err1}\n${hint}`);
+      }
+    }
+    detail += ` / 長さ ${buf.duration.toFixed(1)}秒 / ${buf.sampleRate}Hz / ${buf.numberOfChannels}ch`;
+    if (!(buf.duration > 0.3)) throw new Error(`音声が短すぎます（${buf.duration.toFixed(2)}秒）。`);
+    // 22050Hz monoへ変換（OfflineAudioContextのリサンプルを使う）
+    stage = "22050Hz mono変換";
+    setStatus(`解析中… ${detail}\n段階: ${stage}`, "loading");
+    const MAX_SEC = 300;
+    const useSec = Math.min(buf.duration, MAX_SEC);
+    let mono;
+    try {
+      const off = new OfflineAudioContext(1, Math.ceil(useSec * 22050), 22050);
+      const src = off.createBufferSource();
+      src.buffer = buf;
+      src.connect(off.destination);
+      src.start(0, 0, useSec);
+      mono = (await off.startRendering()).getChannelData(0);
+    } catch {
+      const ratio = buf.sampleRate / 22050;
+      mono = new Float32Array(Math.floor(Math.min(buf.length, useSec * buf.sampleRate) / ratio));
+      for (let i = 0; i < mono.length; i++) {
+        let v = 0;
+        for (let ch = 0; ch < buf.numberOfChannels; ch++) v += buf.getChannelData(ch)[Math.floor(i * ratio)];
+        mono[i] = v / buf.numberOfChannels;
+      }
+    }
+    let peak = 0;
+    for (let i = 0; i < mono.length; i += 16) peak = Math.max(peak, Math.abs(mono[i]));
+    if (peak < 1e-4) throw new Error("音声がほぼ無音です（ピークが検出できません）。");
+    if (buf.duration > MAX_SEC) detail += ` / 解析は先頭${MAX_SEC}秒まで`;
+    stage = "BPM推定";
+    setStatus(`解析中… ${detail}\n段階: ${stage}`, "loading");
+    const bpm = estimateBpm(mono, 22050);
+    detail += ` / 推定BPM${bpm}`;
+    try {
+      stage = "BTCモデル解析";
       // BTCモデル（個人利用・非商用。重みライセンス不透明のため）
-      const { bars, meanScore } = await analyzeBtc(mono, bpm, (m) => setStatus(m, "loading"));
+      const { bars, meanScore } = await analyzeBtc(mono, bpm, (m) =>
+        setStatus(`${m}\n${detail}`, "loading"));
+      if (!bars.length) throw new Error(`BTC解析で小節が0件（長さ${buf.duration.toFixed(1)}秒, BPM${bpm}）`);
       await setSong(bars, bpm,
-        `${file.name}: BTCモデル解析 / 推定BPM${bpm} / 平均確信度 ${meanScore.toFixed(2)}（外れることもあります）`);
+        `${file.name}: BTCモデル解析 / ${detail} / 平均確信度 ${meanScore.toFixed(2)}（外れることもあります）`);
     } catch (btcErr) {
       console.warn("BTC解析失敗、テンプレート方式へフォールバック:", btcErr);
-      const { bars, key, meanScore } = analyzeChords(mono, sr, bpm);
+      stage = "自前解析（BTC失敗のため）";
+      setStatus(`解析中… ${detail}\n段階: ${stage}\nBTC失敗理由: ${btcErr?.message ?? btcErr}`, "loading");
+      const { bars, key, meanScore } = analyzeChords(mono, 22050, bpm);
+      if (!bars.length)
+        throw new Error(`コードが読み取れませんでした（${detail} / BTC失敗: ${btcErr?.message ?? btcErr}）`);
       await setSong(bars, bpm,
-        `${file.name}: 自前解析（BTC失敗のため）/ 推定BPM${bpm} / キー推定 ${key} / 照合スコア ${meanScore.toFixed(2)}`);
+        `${file.name}: 自前解析（BTC失敗: ${btcErr?.message ?? btcErr}）/ ${detail} / キー推定 ${key} / 照合スコア ${meanScore.toFixed(2)}`);
     }
   } catch (err) {
-    setStatus(`✕ 解析エラー: ${err?.message ?? err}`, "error");
+    console.error(err);
+    setStatus(`✕ 解析エラー（段階: ${stage}）\n${detail}\n${err?.message ?? err}`, "error");
   }
 });

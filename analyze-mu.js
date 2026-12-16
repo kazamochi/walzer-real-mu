@@ -109,7 +109,8 @@ function bestChord(chroma, bassPc = -1) {
 export function analyzeChords(samples, sr, bpm, maxBars = 32) {
   const { frames, hopSec } = chromagram(samples, sr);
   const barSec = (60 / bpm) * 4;
-  const totalBars = Math.min(maxBars, Math.floor((samples.length / sr) / barSec));
+  // 1小節に満たない短い音声でも0件にせず、部分小節として1小節扱う
+  const totalBars = Math.min(maxBars, Math.max(1, Math.floor((samples.length / sr) / barSec)));
   const totalChroma = new Float64Array(12);
   const segs = []; // 半小節ごとの全コードスコア
   for (let b = 0; b < totalBars; b++) for (let half = 0; half < 2; half++) {
@@ -161,6 +162,52 @@ export function analyzeChords(samples, sr, bpm, maxBars = 32) {
     if (s > ks) { ks = s; key = `${NAMES[r]} ${mode}`; }
   }
   return { bars, key, meanScore: scores.reduce((a, b) => a + b, 0) / (scores.length || 1) };
+}
+
+// ファイル先頭バイトからコンテナ/コーデックを判定（エラー原因表示用）
+// m4aは中身がAACならChromeでデコード可、ALAC（Appleロスレス）は不可。
+export function detectAudioCodec(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const ascii = (o, n) => String.fromCharCode(...u8.subarray(o, o + n));
+  if (u8.length >= 12 && ascii(4, 4) === "ftyp") {
+    // MP4系: moov>trak>mdia>minf>stbl>stsd の最初のエントリ種別を読む
+    const findBox = (start, end, type) => {
+      let o = start;
+      while (o + 8 <= end && o + 8 <= u8.length) {
+        let size = (u8[o] << 24) | (u8[o + 1] << 16) | (u8[o + 2] << 8) | u8[o + 3];
+        const t = ascii(o + 4, 4);
+        if (size === 1) size = Number(BigInt(u8[o + 8]) << 56n | BigInt(u8[o + 9]) << 48n |
+          BigInt(u8[o + 10]) << 40n | BigInt(u8[o + 11]) << 32n | BigInt(u8[o + 12]) << 24n |
+          BigInt(u8[o + 13]) << 16n | BigInt(u8[o + 14]) << 8n | BigInt(u8[o + 15]));
+        if (size === 0) size = end - o;
+        if (size < 8) break;
+        if (t === type) return [o + 8, Math.min(o + size, end)];
+        o += size;
+      }
+      return null;
+    };
+    let range = [0, u8.length], codec = null;
+    for (const type of ["moov", "trak", "mdia", "minf", "stbl", "stsd"]) {
+      range = range && findBox(range[0], range[1], type);
+      if (!range) break;
+    }
+    // stsd: version/flags(4) + entry_count(4) + entry_size(4) + entry_type(4)
+    if (range && range[0] + 16 <= u8.length) codec = ascii(range[0] + 12, 4);
+    const brand = ascii(8, 4).trim();
+    const label = codec === "mp4a" ? "m4a（AAC）"
+      : codec === "alac" ? "m4a（ALAC＝Appleロスレス）"
+      : `MP4系（brand=${brand}, codec=${codec ?? "不明"}）`;
+    return { container: "mp4", codec, brand, label };
+  }
+  if (u8.length >= 12 && ascii(0, 4) === "RIFF" && ascii(8, 4) === "WAVE")
+    return { container: "wav", codec: "pcm", label: "wav" };
+  if (u8.length >= 3 && (ascii(0, 3) === "ID3" || (u8[0] === 0xff && (u8[1] & 0xe0) === 0xe0)))
+    return { container: "mp3", codec: "mp3", label: "mp3" };
+  if (u8.length >= 4 && ascii(0, 4) === "OggS")
+    return { container: "ogg", codec: null, label: "ogg" };
+  if (u8.length >= 4 && ascii(0, 4) === "fLaC")
+    return { container: "flac", codec: "flac", label: "flac" };
+  return { container: "unknown", codec: null, label: "不明な形式" };
 }
 
 // コード進行テキストの貼り付け解析
