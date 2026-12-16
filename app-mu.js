@@ -23,6 +23,8 @@ import { createSynthPlayer } from "./synth-mu.js";
 import { separateStems, STEM_NAMES, STEM_LABELS } from "./demucs-mu.js";
 import { audibleStems, encodeWavPcm16, mixStems } from "./stem-tools-mu.js";
 import { detectKui, kuiSummary } from "./kui-mu.js";
+import { buildMidi, estimateBassNotes } from "./midi-mu.js";
+import { buildWalzerData, serializeWalzerData, parseWalzerData } from "./walzer-file-mu.js";
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $("status");
@@ -48,6 +50,7 @@ function effectiveKuiFlags() {
 }
 let curBpm = BPM;
 let curInstrument = "keys";
+let curExportBase = "walzer-song"; // 書き出しファイル名の元（Walzer形式読み込み時に更新）
 let isDefaultSong = true;
 const secPerBar = () => (60 / curBpm) * BEATS_PER_BAR;
 const loopSec = () => secPerBar() * curBars.length;
@@ -906,6 +909,110 @@ $("stemMixDownloadBtn").addEventListener("click", () => {
   );
 });
 
+// ---------- 書き出し（MIDI / Walzer形式） ----------
+// mochi「解析してMIDIにもできるようにすれば今まで私たちが目指してたものが
+// できあがるのでは？」「で、そのMIDIが生きるのがWalzerなわけで」
+// MIDI=Cubase等のDAW用、Walzer形式=このページで伴奏再生できる保存形式。
+function exportFileBase() {
+  return originalName ? stemFileBase() : (curExportBase || "walzer-song");
+}
+function downloadBytes(bytes, filename, type) {
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  const a = document.createElement("a");
+  a.href = url; a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+// 食い判別の前倒し量（判別結果に従うモードの時だけ実測値を使う）
+function effectiveKuiAdvances() {
+  if (kuiMode !== "detected" || !curKui) return null;
+  return curBars.map((_, i) =>
+    curKui[i]?.status === "kui" ? curKui[i].advanceBeats : null);
+}
+$("exportMidiBtn").addEventListener("click", () => {
+  try {
+    // ベースは分離できていればベースステムから音高推定、無ければルート音
+    let bassNotes = null;
+    let bassNote = "ベース: コードのルート音パターン（ステム分離なし）";
+    if (stemBuffers?.bass) {
+      const buf = stemBuffers.bass;
+      const est = estimateBassNotes(
+        [buf.getChannelData(0), buf.getChannelData(1)],
+        buf.sampleRate, curBpm, curBars.length);
+      if (est.notes.length && est.coverage >= 0.2) {
+        bassNotes = est.notes;
+        bassNote = `ベース: ベースステムから音高推定（${est.notes.length}音、`
+          + `8分グリッドの${Math.round(est.coverage * 100)}%で音を検出。外れることもあります）`;
+      } else {
+        bassNote = `ベース: 音高推定が弱い（検出${Math.round(est.coverage * 100)}%）ため`
+          + "コードのルート音パターンに切り替え";
+      }
+    }
+    const { bytes, stats } = buildMidi({
+      bars: curBars, bpm: curBpm,
+      kuiFlags: effectiveKuiFlags(), kuiAdvances: effectiveKuiAdvances(),
+      bassNotes, intensity: Number(slider.value),
+      title: exportFileBase(),
+    });
+    const filename = `${exportFileBase()}-mu.mid`;
+    downloadBytes(bytes, filename, "audio/midi");
+    setStatus(
+      `MIDIを保存しました: ${filename}\n`
+      + `${stats.bars}小節 / BPM${curBpm} / コード${stats.chordNotes}音・`
+      + `ベース${stats.bassNotes}音・ドラム${stats.drumNotes}音 / 食い${stats.kuiBars}小節\n`
+      + `${bassNote}。ドラムと裏打ちスタブは伴奏パターンで、原曲の採譜ではありません。`);
+  } catch (err) {
+    setStatus(`✕ MIDI書き出しに失敗しました: ${err?.message ?? err}`, "error");
+  }
+});
+$("exportWalzerBtn").addEventListener("click", () => {
+  try {
+    const data = buildWalzerData({
+      bars: curBars, bpm: curBpm, kui: curKui, kuiMode,
+      instrument: curInstrument, title: exportFileBase(),
+    });
+    const filename = `${exportFileBase()}_walzer-mu.json`;
+    downloadBytes(serializeWalzerData(data), filename, "application/json");
+    setStatus(
+      `Walzer形式を保存しました: ${filename}\n`
+      + `${curBars.length}小節 / BPM${curBpm}`
+      + `${curKui ? ` / ${kuiSummary(curKui)}` : " / 食い判別なし"}`
+      + "。読み込むとこのページで伴奏再生できます（音声・ステムは含まれません）。");
+  } catch (err) {
+    setStatus(`✕ Walzer形式の書き出しに失敗しました: ${err?.message ?? err}`, "error");
+  }
+});
+$("importWalzerFile").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = ""; // 同じファイルを選び直しても再実行できるように
+  if (!file) return;
+  try {
+    const parsed = parseWalzerData(await file.text());
+    if (await setSong(parsed.bars, parsed.bpm,
+      `Walzer形式読み込み: ${parsed.title || file.name}（${parsed.bars.length}小節 / BPM${parsed.bpm}`
+      + `${parsed.kui ? ` / ${kuiSummary(parsed.kui)}` : " / 食い判別なし"}）`,
+      parsed.kui)) {
+      clearOriginalAudio(); // Walzer形式には元音源が含まれない
+      curExportBase = (parsed.title || file.name.replace(/\.json$/i, ""))
+        .replace(/_walzer-mu$/, "") || "walzer-song";
+      curInstrument = parsed.instrument;
+      $("instrument").value = parsed.instrument;
+      kuiMode = parsed.kuiMode;
+      document.querySelectorAll('input[name="kuiMode"]').forEach((radio) => {
+        radio.checked = radio.value === kuiMode;
+      });
+      loaded = false;
+      setStatus(
+        `Walzer形式を読み込みました: ${file.name}（${parsed.bars.length}小節 / BPM${parsed.bpm}）。`
+        + "「▶ 再生」で伴奏再生できます。");
+    }
+  } catch (err) {
+    setStatus(`✕ Walzer形式を読み込めませんでした: ${err?.message ?? err}`, "error");
+  }
+});
+
 // ---------- 取り込み ----------
 async function setSong(bars, bpm, info, kui = null) {
   if (!bars.length) { setStatus("✕ コードが読み取れませんでした。", "error"); return false; }
@@ -924,6 +1031,7 @@ $("importTextBtn").addEventListener("click", async () => {
   const bars = parseChordText($("chordText").value);
   if (await setSong(bars, Number($("bpmInput").value) || 112, `テキスト取り込み: ${bars.length}小節`)) {
     clearOriginalAudio(); // テキスト取り込みには元音源が無い
+    curExportBase = "walzer-song";
   }
 });
 $("bpmInput").addEventListener("change", () => {

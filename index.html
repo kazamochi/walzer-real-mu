@@ -180,6 +180,20 @@ WAV保存は16bit/44.1kHzステレオで、長い曲ほどファイルが大き�
 <option value="square">square</option><option value="triangle">triangle</option><option value="sine">sine</option>
 </select></label>
 <p id="songInfo" style="font-weight:600"></p>
+<div id="exportBox" style="margin-top:.8rem;background:#232838;border-radius:.5rem;padding:.7rem .9rem">
+<strong>書き出し（解析結果を持ち出す）</strong>
+<div style="display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.5rem">
+<button id="exportMidiBtn" type="button" class="stemBtn listen">MIDI保存（.mid）</button>
+<button id="exportWalzerBtn" type="button" class="stemBtn">Walzer形式で保存（.json）</button>
+<label style="margin:0">Walzer形式を読み込む
+<input id="importWalzerFile" type="file" accept=".json,application/json"></label>
+</div>
+<small style="color:#aab3c5">MIDIはCubase等で開ける標準形式（コード／ベース／ドラムの3トラック＋テンポ・拍子・小節マーカー）。
+食い判別を反映し、食ってる小節は次コードが前倒しで入ります。ベースは、ステム分離できていればベースステムから音高推定した実音寄り、
+無ければコードのルート音パターンです。ドラムと裏打ちスタブは伴奏パターンの演出で、原曲の採譜ではありません。
+Walzer形式（JSON）はコード進行＋食い判別＋BPMの保存用で、読み込むとこのページでそのまま伴奏再生できます
+（音声・ステム自体は含まれません）。どちらも現在の食いパターン設定（判別結果に従う／全小節ON／OFF）で書き出します。</small>
+</div>
 </section>
 
 <div id="status">未再生。▶再生を押すとエンジンとサンプルを読み込みます。</div>
