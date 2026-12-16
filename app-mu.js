@@ -357,12 +357,6 @@ $("importTextBtn").addEventListener("click", () => {
 });
 $("bpmInput").addEventListener("change", () => { curBpm = Number($("bpmInput").value) || 112; loaded = false; });
 $("instrument").addEventListener("change", (e) => { curInstrument = e.target.value; loaded = false; });
-$("ytBtn").addEventListener("click", () => {
-  const m = $("ytUrl").value.match(/(?:v=|youtu\.be\/|shorts\/)([\w-]{11})/);
-  if (!m) { setStatus("✕ YouTube URLから動画IDが読み取れませんでした。", "error"); return; }
-  $("ytEmbed").innerHTML = `<iframe width="560" height="315" style="max-width:92vw" src="https://www.youtube-nocookie.com/embed/${m[1]}" title="YouTube" frameborder="0" allowfullscreen></iframe>`;
-  setStatus("動画を表示しました。音声の直接取得は規約・CORSでできないため、解析は手元の音声ファイルかコード進行テキストで取り込んでください。");
-});
 $("audioFile").addEventListener("change", async (e) => {
   const file = e.target.files[0];
   if (!file) return;
