@@ -16,6 +16,8 @@
 // 音声・ステム自体は含めない（ファイルが巨大になるため）。
 // 元音源モードやステム再生は、元の音声ファイルを再度解析した時だけ使える。
 
+import { normalizeMixer, normalizeDrumPattern } from "./daw-mu.js";
+
 export const WALZER_FORMAT = "walzer-mu";
 export const WALZER_VERSION = 1;
 const KUI_STATUSES = new Set(["kui", "none", "same", "unknown"]);
@@ -25,7 +27,7 @@ const KUI_MODES = new Set(["detected", "on", "off"]);
 // 現在の状態からWalzer形式オブジェクトを作る
 export function buildWalzerData({
   bars, bpm, kui = null, kuiMode = "detected",
-  instrument = "keys", title = "",
+  instrument = "keys", title = "", mixer = null, drumPattern = null,
 }) {
   return {
     format: WALZER_FORMAT,
@@ -46,6 +48,8 @@ export function buildWalzerData({
           };
         })
       : null,
+    mixer: mixer ? normalizeMixer(mixer) : null,
+    drumPattern: drumPattern ? normalizeDrumPattern(drumPattern) : null,
     exportedAt: new Date().toISOString(),
   };
 }
@@ -112,5 +116,7 @@ export function parseWalzerData(input) {
     kuiMode: KUI_MODES.has(data.kuiMode) ? data.kuiMode : "detected",
     instrument: INSTRUMENTS.has(data.instrument) ? data.instrument : "keys",
     title: String(data.title ?? ""),
+    mixer: data.mixer ? normalizeMixer(data.mixer) : null,
+    drumPattern: data.drumPattern ? normalizeDrumPattern(data.drumPattern) : null,
   };
 }

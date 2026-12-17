@@ -10,6 +10,8 @@
 //  先取り）・裏打ちスネア／スタブ・小節カード同期はエンジン版と同じ
 //  タイミングで再現する。音色は本物エンジンとは別物（簡易シンセ）。
 
+import { drumPatternEvents, normalizeMixer, mixerGain } from "./daw-mu.js";
+
 const ROOT_PC = {
   C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5,
   "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11,
@@ -89,7 +91,7 @@ export function bassMidi(name) {
 //  ベース: 0 / 0.75 / 1.5 / 2 / 2.75拍、食いは3.75拍で次ルート
 //  ドラム: キック0・1.75・2.5 / 裏打ちスネア1・3・3.75 / ハット8分（3.5オープン）
 //  スタブ: 8分の裏 0.5・1.5・2.5（現コード）・3.5（次コード）※強度0.5以上で鳴らす
-export function barEvents(bars, barIdx, kui = true) {
+export function barEvents(bars, barIdx, kui = true, drumPattern = null) {
   const n = bars.length;
   const b = bars[((barIdx % n) + n) % n].length ? bars[((barIdx % n) + n) % n] : ["C"];
   const next = bars[(((barIdx + 1) % n) + n) % n][0] ?? "C";
@@ -115,11 +117,8 @@ export function barEvents(bars, barIdx, kui = true) {
   for (const [beat, chord] of [[0, a], [0.75, a], [1.5, a], [2, c], [2.75, c], ...(kui ? [[3.75, next]] : [])]) {
     ev.push({ beat, type: "bass", chord, durBeats: 0.24 });
   }
-  for (const beat of [0, 1.75, 2.5]) ev.push({ beat, type: "kick", durBeats: 0.25 });
-  for (const beat of [1, 3, 3.75]) ev.push({ beat, type: "snare", durBeats: 0.25 });
-  for (let i = 0; i < 8; i++) {
-    ev.push({ beat: i * 0.5, type: "hat", open: i === 7, durBeats: 0.25 });
-  }
+  // ドラムは編集可能な16ステップパターン（既定は従来配置と完全一致）
+  for (const e of drumPatternEvents(drumPattern)) ev.push(e);
   for (const [beat, chord] of [[0.5, a], [1.5, a], [2.5, c], [3.5, kui ? next : c]]) {
     ev.push({ beat, type: "stab", chord, durBeats: 0.2 });
   }
@@ -135,6 +134,24 @@ const INSTRUMENT_WAVE = {
 export function createSynthPlayer(ctx, getState) {
   const master = ctx.createGain();
   master.gain.value = 0.9;
+  // トラック別ミキサー（音量/パン/ミュート/ソロ）。再生中も次に鳴る音から反映。
+  const trackBus = {};
+  for (const id of ["chord", "bass", "drums", "stab"]) {
+    const g = ctx.createGain();
+    let head = g;
+    if (typeof ctx.createStereoPanner === "function") {
+      const pan = ctx.createStereoPanner();
+      g.connect(pan); pan.connect(master);
+      trackBus[id] = { gain: g, pan };
+    } else { g.connect(master); trackBus[id] = { gain: g, pan: null }; }
+  }
+  function applyMixer() {
+    const mixer = normalizeMixer(getState().mixer);
+    for (const id of Object.keys(trackBus)) {
+      trackBus[id].gain.gain.value = mixerGain(mixer, id);
+      if (trackBus[id].pan) trackBus[id].pan.pan.value = mixer[id].pan;
+    }
+  }
   const analyser = ctx.createAnalyser();
   analyser.fftSize = 2048;
   master.connect(analyser);
@@ -160,23 +177,23 @@ export function createSynthPlayer(ctx, getState) {
     node.onended = () => active.delete(node);
   }
 
-  function envGain(t, peak, dur, attack = 0.01, sustainRatio = 0.55) {
+  function envGain(t, peak, dur, attack = 0.01, sustainRatio = 0.55, trackId = "chord") {
     const g = ctx.createGain();
     g.gain.setValueAtTime(0, t);
     g.gain.linearRampToValueAtTime(peak, t + attack);
     g.gain.exponentialRampToValueAtTime(Math.max(peak * sustainRatio, 0.0001), t + Math.min(dur * 0.7, dur));
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    g.connect(master);
+    g.connect(trackBus[trackId]?.gain ?? master);
     return g;
   }
 
-  function chordVoice(chord, t, durSec, peak) {
+  function chordVoice(chord, t, durSec, peak, trackId = "chord") {
     const midis = chordMidis(chord);
     if (!midis.length) return;
     const { instrument } = getState();
     const wave = INSTRUMENT_WAVE[instrument] ?? "triangle";
     const attack = instrument === "pad" ? Math.min(0.25, durSec * 0.4) : 0.01;
-    let dest = envGain(t, peak, durSec, attack, instrument === "piano" ? 0.25 : 0.55);
+    let dest = envGain(t, peak, durSec, attack, instrument === "piano" ? 0.25 : 0.55, trackId);
     if (wave === "sawtooth" || wave === "square") {
       const f = ctx.createBiquadFilter();
       f.type = "lowpass";
@@ -201,7 +218,7 @@ export function createSynthPlayer(ctx, getState) {
     const osc = ctx.createOscillator();
     osc.type = "triangle";
     osc.frequency.value = midiToFreq(midi);
-    osc.connect(envGain(t, 0.32, durSec, 0.008, 0.4));
+    osc.connect(envGain(t, 0.32, durSec, 0.008, 0.4, "bass"));
     osc.start(t);
     osc.stop(t + durSec + 0.05);
     track(osc);
@@ -212,7 +229,7 @@ export function createSynthPlayer(ctx, getState) {
     osc.type = "sine";
     osc.frequency.setValueAtTime(120, t);
     osc.frequency.exponentialRampToValueAtTime(45, t + 0.11);
-    osc.connect(envGain(t, 0.55, 0.14, 0.003, 0.1));
+    osc.connect(envGain(t, 0.55, 0.14, 0.003, 0.1, "drums"));
     osc.start(t);
     osc.stop(t + 0.2);
     track(osc);
@@ -225,18 +242,19 @@ export function createSynthPlayer(ctx, getState) {
     f.type = filterType;
     f.frequency.value = freq;
     src.connect(f);
-    f.connect(envGain(t, peak, dur, 0.002, 0.15));
+    f.connect(envGain(t, peak, dur, 0.002, 0.15, "drums"));
     src.start(t, Math.random() * 0.2);
     src.stop(t + dur + 0.05);
     track(src);
   }
 
   function scheduleBar(barIdx, barStartTime) {
-    const { bars, intensity, kuiFlags } = getState();
+    const { bars, intensity, kuiFlags, drumPattern } = getState();
+    applyMixer();
     const kui = kuiFlags ? !!kuiFlags[((barIdx % bars.length) + bars.length) % bars.length] : true;
     const spb = secPerBeat();
     const now = ctx.currentTime;
-    for (const e of barEvents(bars, barIdx, kui)) {
+    for (const e of barEvents(bars, barIdx, kui, drumPattern)) {
       const t = barStartTime + e.beat * spb;
       if (t < now + 0.005) continue; // 途中再開で過去分は鳴らさない
       const dur = Math.max(e.durBeats * spb, 0.06);
@@ -245,7 +263,7 @@ export function createSynthPlayer(ctx, getState) {
       else if (e.type === "kick") kick(t);
       else if (e.type === "snare") { noise(t, 0.13, 0.28, "bandpass", 1900); }
       else if (e.type === "hat") noise(t, e.open ? 0.18 : 0.045, e.open ? 0.1 : 0.07, "highpass", 7500);
-      else if (e.type === "stab" && intensity >= 0.5) chordVoice(e.chord, t, dur, 0.06);
+      else if (e.type === "stab" && intensity >= 0.5) chordVoice(e.chord, t, dur, 0.06, "stab");
     }
   }
 

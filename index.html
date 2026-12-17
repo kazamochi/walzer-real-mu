@@ -148,6 +148,21 @@
   .stemBtn.soloOn { background: #b58900; color: #fff; }
   .stemBtn.muteOn { background: #f85149; color: #fff; }
   .stemBtn.listen { background: #2ea043; color: #fff; }
+
+  /* DAWブラッシュアップ: ミキサー/ドラム/範囲/移調/自動保存 */
+  .mixerRow{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem .7rem;padding:.35rem 0;border-top:1px solid #333a4a}
+  .mixerRow .tname{min-width:7.5rem;font-weight:700}
+  .mixerRow input[type=range]{width:130px}
+  .mixerBtn{font-size:.85rem;padding:.35rem .7rem;background:#333a4a;color:#e8eaf0}
+  .mixerBtn.muteOn{background:#f85149;color:#fff}.mixerBtn.soloOn{background:#b58900;color:#fff}
+  .drumGrid{display:grid;grid-template-columns:5.5rem repeat(16,1fr);gap:3px;align-items:center;margin-top:.4rem}
+  .drumStep{padding:.45rem 0;font-size:.7rem;background:#232838;color:#6b768c;border:1px solid #333a4a;border-radius:.3rem}
+  .drumStep.beatHead{border-color:#4f7cff88;color:#aab3c5}
+  .drumStep.on{background:#4f7cff;color:#fff}
+  .drumStep.on.snareStep{background:#b58900}
+  #dawBox .editRow{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .8rem;margin-top:.6rem}
+  #dawBox .editBtn{font-size:.95rem;padding:.55rem 1rem;background:#333a4a;color:#e8eaf0}
+  #dawBox input[type=number]{width:5rem;padding:.4rem}
   #stemBox .stemFooter { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .6rem; }
 </style>
 <script type="importmap">
@@ -267,6 +282,41 @@ Walzer形式（JSON）はコード進行＋食い判別＋BPMの保存用で、�
 <button id="undoBtn" type="button" disabled>↩ 元に戻す</button>
 <button id="redoBtn" type="button" disabled>↪ やり直す</button>
 <small style="color:#aab3c5">Ctrl+Z / Ctrl+Shift+Z でも可</small>
+</div>
+</section>
+
+
+<section id="dawBox" style="background:#1a1f2b;border:1px solid #4f7cff;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
+<h2 style="font-size:1.05rem;margin:.1rem 0 .4rem">ミキサー・ドラム・移調・範囲コピペ（DAW化）</h2>
+<p style="font-size:.9rem"><strong>正直な限界:</strong> ミキサーとドラムパターンは<strong>簡易シンセ再生とMIDI書き出し</strong>に反映されます。
+本物エンジン（walzerjs）再生には現状反映されません（エンジンにトラック別ゲイン／パターン差し替えの口が無いため）。
+移調・範囲コピペは進行そのものを変えるので、どの再生でも反映されます。</p>
+<h3 style="font-size:.95rem;margin:.8rem 0 .2rem">トラック別ミキサー（音量・パン・ミュート/ソロ）</h3>
+<div id="mixerRows"></div>
+<h3 style="font-size:.95rem;margin:.9rem 0 .2rem">ドラムパターン編集（16ステップ、クリックでON/OFF。2・4拍目のスネア＝裏打ち）</h3>
+<div id="drumGrid" class="drumGrid"></div>
+<div class="editRow">
+<button id="drumResetBtn" type="button" class="editBtn">ドラムを既定に戻す</button>
+<small style="color:#aab3c5">既定: キック0/1.75/2.5拍、スネア1/3/3.75拍、ハット8分（3.5拍オープン）</small>
+</div>
+<div class="editRow">
+<strong>移調:</strong>
+<button id="transposeDownBtn" type="button" class="editBtn">−1半音</button>
+<button id="transposeUpBtn" type="button" class="editBtn">＋1半音</button>
+<small style="color:#aab3c5">全コードを移調します（食い判別バッジは消えます。Undo可）</small>
+</div>
+<div class="editRow">
+<strong>範囲:</strong>
+<label style="margin:0"><input id="rangeStart" type="number" min="1" value="1"> 小節目〜</label>
+<label style="margin:0"><input id="rangeEnd" type="number" min="1" value="2"> 小節目</label>
+<button id="rangeCopyBtn" type="button" class="editBtn">範囲をコピー</button>
+<button id="rangePasteBtn" type="button" class="editBtn" disabled>選択小節の後ろに貼り付け</button>
+<button id="rangeDeleteBtn" type="button" class="editBtn">範囲を削除</button>
+<span id="rangeInfo" style="color:#aab3c5;font-size:.9rem"></span>
+</div>
+<div class="editRow">
+<strong>自動保存:</strong> <span id="autosaveInfo" style="color:#aab3c5;font-size:.9rem">編集・取り込みのたびにこのブラウザへ保存し、次回開いた時に復元します（音声・ステムは含みません）</span>
+<button id="autosaveClearBtn" type="button" class="editBtn">自動保存を消す</button>
 </div>
 </section>
 

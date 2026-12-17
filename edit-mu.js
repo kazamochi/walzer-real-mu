@@ -9,6 +9,8 @@
 // 状態: { bars: [[コード,...],...], kui: [判別|null,...] | null }
 // 編集で判別が無効になる境界は kui を null に落とす（嘘の判別を残さない）。
 
+import { transposeBars } from "./daw-mu.js";
+
 export const EDIT_ROOTS = [
   "C", "C#", "Db", "D", "D#", "Eb", "E", "F", "F#", "Gb",
   "G", "G#", "Ab", "A", "A#", "Bb", "B",
@@ -146,6 +148,38 @@ export function applyEdit(state, op) {
       clearKuiAround(op.bar);
       return next;
     }
+    case "transpose": {
+      // 全コード移調。原曲の食い判別は移調後も境界タイミング自体は同じだが、
+      // コードが変わるため判別バッジは嘘になる → 全て無効化する。
+      next.bars = transposeBars(next.bars, op.semitones);
+      if (next.kui) next.kui = next.kui.map(() => null);
+      return next;
+    }
+    case "pasteBars": {
+      // 範囲コピーした小節群を index の位置へ挿入（コピペ）
+      if (!Number.isInteger(op.index) || op.index < 0 || op.index > n)
+        throw new Error(`貼り付け位置が範囲外です: ${op.index}`);
+      if (!Array.isArray(op.bars) || !op.bars.length ||
+          op.bars.some((b) => !Array.isArray(b) || !b.length || b.length > 4 ||
+            b.some((c) => !String(c ?? "").trim())))
+        throw new Error("貼り付ける小節の形式が不正です。");
+      const copied = op.bars.map((b) => b.map(String));
+      next.bars.splice(op.index, 0, ...copied);
+      if (next.kui) next.kui.splice(op.index, 0, ...copied.map(() => null));
+      clearKuiAround(op.index);
+      clearKuiAround(op.index + copied.length - 1);
+      return next;
+    }
+    case "deleteRange": {
+      // start〜end（両端含む）を削除。全小節削除は不可（最低1小節残す）
+      checkBar(op.start); checkBar(op.end);
+      const [a, b] = op.start <= op.end ? [op.start, op.end] : [op.end, op.start];
+      if (b - a + 1 >= n) throw new Error("全小節は削除できません（最低1小節残してください）。");
+      next.bars.splice(a, b - a + 1);
+      if (next.kui) next.kui.splice(a, b - a + 1);
+      clearKuiAround(a);
+      return next;
+    }
     default:
       throw new Error(`不明な編集操作です: ${op?.type}`);
   }
@@ -182,4 +216,13 @@ export class EditHistory {
     this.undoStack = [];
     this.redoStack = [];
   }
+}
+
+// 範囲コピー: start〜end（両端含む）の小節群を深いコピーで返す
+export function copyRange(state, start, end) {
+  const n = state.bars.length;
+  for (const i of [start, end])
+    if (!Number.isInteger(i) || i < 0 || i >= n) throw new Error(`小節番号が範囲外です: ${i}`);
+  const [a, b] = start <= end ? [start, end] : [end, start];
+  return state.bars.slice(a, b + 1).map((bar) => [...bar]);
 }

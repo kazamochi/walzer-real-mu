@@ -19,6 +19,7 @@
 //    最大2拍まで1音にまとまる。
 //  - BPM・拍位置（曲頭＝1小節頭）の推定がずれていれば全体がずれる。
 import { barEvents, chordMidis, bassMidi } from "./synth-mu.js";
+import { normalizeMixer, mixerGain } from "./daw-mu.js";
 
 export const MIDI_PPQ = 480; // 1拍のティック数
 
@@ -77,7 +78,12 @@ const metaText = (type, s) => {
 export function buildMidi({
   bars, bpm, kuiFlags = null, kuiAdvances = null,
   bassNotes = null, intensity = 0.7, title = "Walzer Mu",
+  drumPattern = null, mixer = null,
 }) {
+  // ミキサーはMIDIではベロシティに反映（ミュート/ソロ外は書き出さない。
+  // パンはMIDIのCC10で近似する）
+  const mix = normalizeMixer(mixer);
+  const vel = (track, v) => Math.round(v * mixerGain(mix, track));
   const n = bars.length;
   const totalTicks = n * 4 * MIDI_PPQ;
   const beatToTick = (beat) => Math.round(beat * MIDI_PPQ);
@@ -105,6 +111,11 @@ export function buildMidi({
   const bassTrack = [{ tick: 0, order: 0, bytes: metaText(0x03, "Bass (mu)") },
     { tick: 0, order: 1, bytes: [0xc1, 33] }]; // Electric Bass (finger)
   const drumTrack = [{ tick: 0, order: 0, bytes: metaText(0x03, "Drums (mu)") }];
+  const panCc = (track, channel, trackId) => {
+    if (mixer) track.push({ tick: 0, order: 2,
+      bytes: [0xb0 | channel, 10, Math.round((mix[trackId].pan + 1) * 63.5)] });
+  };
+  panCc(chordTrack, 0, "chord"); panCc(bassTrack, 1, "bass"); panCc(drumTrack, 9, "drums");
 
   const addNote = (track, channel, midi, startBeat, durBeats, velocity) => {
     const start = beatToTick(startBeat);
@@ -122,7 +133,7 @@ export function buildMidi({
     // 最後の小節は次が無いので食わない（ループ前提の先取りを入れない）
     const kui = i < n - 1 && (kuiFlags ? !!kuiFlags[i] : false);
     if (kui) kuiBars++;
-    const events = barEvents(bars, i, kui).map((e) => ({ ...e }));
+    const events = barEvents(bars, i, kui, drumPattern).map((e) => ({ ...e }));
 
     // 食いの前倒し量を判別結果に合わせる（既定は4拍目末尾＝0.25拍）
     if (kui && kuiAdvances?.[i] != null) {
@@ -142,26 +153,27 @@ export function buildMidi({
       const beat = i * 4 + e.beat;
       if (e.type === "chord") {
         for (const midi of chordMidis(e.chord))
-          chordNotes += addNote(chordTrack, 0, midi, beat, e.durBeats, 80);
+          if (vel("chord", 80) > 0) chordNotes += addNote(chordTrack, 0, midi, beat, e.durBeats, vel("chord", 80));
       } else if (e.type === "stab" && intensity >= 0.5) {
         for (const midi of chordMidis(e.chord))
-          chordNotes += addNote(chordTrack, 0, midi, beat, e.durBeats, 62);
+          if (vel("stab", 62) > 0) chordNotes += addNote(chordTrack, 0, midi, beat, e.durBeats, vel("stab", 62));
       } else if (e.type === "bass" && !useEstimatedBass) {
         const midi = bassMidi(e.chord);
-        if (midi !== null) bassCount += addNote(bassTrack, 1, midi, beat, e.durBeats, 96);
+        if (midi !== null && vel("bass", 96) > 0) bassCount += addNote(bassTrack, 1, midi, beat, e.durBeats, vel("bass", 96));
       } else if (e.type === "kick") {
-        drumNotes += addNote(drumTrack, 9, 36, beat, 0.25, 110);
+        if (vel("drums", 110) > 0) drumNotes += addNote(drumTrack, 9, 36, beat, 0.25, vel("drums", 110));
       } else if (e.type === "snare") {
-        drumNotes += addNote(drumTrack, 9, 38, beat, 0.25, 100);
+        if (vel("drums", 100) > 0) drumNotes += addNote(drumTrack, 9, 38, beat, 0.25, vel("drums", 100));
       } else if (e.type === "hat") {
-        drumNotes += addNote(drumTrack, 9, e.open ? 46 : 42, beat, 0.25, e.open ? 80 : 68);
+        if (vel("drums", e.open ? 80 : 68) > 0) drumNotes += addNote(drumTrack, 9, e.open ? 46 : 42, beat, 0.25, vel("drums", e.open ? 80 : 68));
       }
     }
   }
 
   if (useEstimatedBass) {
     for (const note of bassNotes)
-      bassCount += addNote(bassTrack, 1, note.midi, note.beat, note.durBeats, note.velocity ?? 96);
+      if (vel("bass", note.velocity ?? 96) > 0)
+        bassCount += addNote(bassTrack, 1, note.midi, note.beat, note.durBeats, vel("bass", note.velocity ?? 96));
   }
 
   const tracks = [conductor, chordTrack, bassTrack, drumTrack]
