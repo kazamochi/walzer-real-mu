@@ -164,6 +164,18 @@
   #dawBox .editBtn{font-size:.95rem;padding:.55rem 1rem;background:#333a4a;color:#e8eaf0}
   #dawBox input[type=number]{width:5rem;padding:.4rem}
   #stemBox .stemFooter { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .6rem; }
+  /* ピアノロール（メロディ） */
+  .rollGrid{display:grid;grid-template-columns:3.2rem repeat(16,1fr);gap:2px;align-items:center;margin-top:.4rem}
+  .rollLabel{font-size:.72rem;color:#aab3c5;text-align:right;padding-right:.35rem;font-variant-numeric:tabular-nums}
+  .rollLabel.black{color:#6b768c}
+  .rollCell{padding:.34rem 0;font-size:.6rem;background:#232838;color:#4a5468;border:1px solid #2b3247;border-radius:.25rem;cursor:pointer}
+  .rollCell.blackRow{background:#171c28}
+  .rollCell.beatHead{border-color:#4f7cff66}
+  .rollCell.on{background:#2ea043;color:#fff;border-color:#7ee787}
+  .rollCell.tail{background:#1d4d2a;color:#7ee787}
+  #melodyBox .editRow{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .8rem;margin-top:.6rem}
+  #melodyBox .editBtn{font-size:.95rem;padding:.55rem 1rem;background:#333a4a;color:#e8eaf0}
+  #melodyBox input[type=range]{width:150px}
 </style>
 <script type="importmap">
 { "imports": { "walzerjs": "./node_modules/walzerjs/dist-lib/index.js" } }
@@ -279,6 +291,8 @@ Walzer形式（JSON）はコード進行＋食い判別＋BPMの保存用で、�
 <button id="editInsertBtn" type="button" class="editBtn">選択小節の後ろに追加</button>
 <button id="editDuplicateBtn" type="button" class="editBtn">選択小節を複製</button>
 <button id="editDeleteBtn" type="button" class="editBtn">選択小節を削除</button>
+<button id="editMoveLeftBtn" type="button" class="editBtn">◀ 小節を前へ</button>
+<button id="editMoveRightBtn" type="button" class="editBtn">小節を後ろへ ▶</button>
 <button id="undoBtn" type="button" disabled>↩ 元に戻す</button>
 <button id="redoBtn" type="button" disabled>↪ やり直す</button>
 <small style="color:#aab3c5">Ctrl+Z / Ctrl+Shift+Z でも可</small>
@@ -317,6 +331,41 @@ Walzer形式（JSON）はコード進行＋食い判別＋BPMの保存用で、�
 <div class="editRow">
 <strong>自動保存:</strong> <span id="autosaveInfo" style="color:#aab3c5;font-size:.9rem">編集・取り込みのたびにこのブラウザへ保存し、次回開いた時に復元します（音声・ステムは含みません）</span>
 <button id="autosaveClearBtn" type="button" class="editBtn">自動保存を消す</button>
+</div>
+</section>
+
+<section id="melodyBox" style="background:#1a1f2b;border:1px solid #2ea043;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
+<h2 style="font-size:1.05rem;margin:.1rem 0 .4rem">メロディ・ピアノロール＋エフェクト＋スウィング</h2>
+<p style="font-size:.9rem">選択中の小節（コードカードをクリックで切替）に、16ステップ×C4〜B5でメロディを置けます。セルをクリックで置く／消す（置いた音はその場で鳴ります）。
+メロディは<strong>簡易シンセ再生とMIDI書き出し（メロディトラック）</strong>に反映され、ミキサーの「メロディ」で音量・パン・ミュート/ソロも効きます。
+小節の追加・複製・削除・移動・範囲コピペ・移調にも追従します（移調でC4〜B5の外へ出た音は消えます）。
+<strong>本物エンジン再生にはメロディ・エフェクト・スウィングは未反映</strong>です（エンジンに差し替えの口が無いため）。</p>
+<div class="editRow">
+<strong id="rollTitle">ピアノロール: 1小節目</strong>
+<label style="margin:0">音の長さ <select id="rollLength" style="padding:.45rem">
+<option value="1">16分</option><option value="2" selected>8分</option>
+<option value="4">4分</option><option value="8">2分</option></select></label>
+<button id="rollPrevBtn" type="button" class="editBtn">◀ 前の小節</button>
+<button id="rollNextBtn" type="button" class="editBtn">次の小節 ▶</button>
+<button id="rollClearBarBtn" type="button" class="editBtn">この小節のメロディを消す</button>
+<button id="rollClearAllBtn" type="button" class="editBtn">メロディ全消去</button>
+<span id="rollInfo" style="color:#aab3c5;font-size:.9rem"></span>
+</div>
+<div id="rollGrid" class="rollGrid"></div>
+<div class="editRow">
+<strong>エフェクト（簡易シンセのみ）:</strong>
+<label style="margin:0">リバーブ <input id="fxReverb" type="range" min="0" max="1" step="0.01" value="0.25"> <span id="fxReverbVal">0.25</span></label>
+<label style="margin:0">ディレイ（付点8分） <input id="fxDelay" type="range" min="0" max="1" step="0.01" value="0"> <span id="fxDelayVal">0.00</span></label>
+</div>
+<div class="editRow">
+<strong>スウィング:</strong>
+<label style="margin:0"><input id="swingRange" type="range" min="0" max="1" step="0.01" value="0"> <span id="swingVal">0.00</span></label>
+<small style="color:#aab3c5">8分裏（ドラム/スタブ/ベース/メロディ）を遅らせます。1.00で三連符の裏。コードチェンジと食いは動かしません。簡易シンセとMIDIに反映。</small>
+</div>
+<div class="editRow">
+<strong>タップテンポ:</strong>
+<button id="tapBtn" type="button" class="editBtn">♪ タップ</button>
+<span id="tapInfo" style="color:#aab3c5;font-size:.9rem">曲に合わせて数回叩くとBPM欄に入ります（2秒空くと数え直し）</span>
 </div>
 </section>
 

@@ -10,7 +10,8 @@
 //  先取り）・裏打ちスネア／スタブ・小節カード同期はエンジン版と同じ
 //  タイミングで再現する。音色は本物エンジンとは別物（簡易シンセ）。
 
-import { drumPatternEvents, normalizeMixer, mixerGain } from "./daw-mu.js";
+import { drumPatternEvents, normalizeMixer, mixerGain, normalizeFx, normalizeSwing } from "./daw-mu.js";
+import { melodyEvents } from "./melody-mu.js";
 
 const ROOT_PC = {
   C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5,
@@ -91,7 +92,7 @@ export function bassMidi(name) {
 //  ベース: 0 / 0.75 / 1.5 / 2 / 2.75拍、食いは3.75拍で次ルート
 //  ドラム: キック0・1.75・2.5 / 裏打ちスネア1・3・3.75 / ハット8分（3.5オープン）
 //  スタブ: 8分の裏 0.5・1.5・2.5（現コード）・3.5（次コード）※強度0.5以上で鳴らす
-export function barEvents(bars, barIdx, kui = true, drumPattern = null) {
+export function barEvents(bars, barIdx, kui = true, drumPattern = null, swing = 0) {
   const n = bars.length;
   const b = bars[((barIdx % n) + n) % n].length ? bars[((barIdx % n) + n) % n] : ["C"];
   const next = bars[(((barIdx + 1) % n) + n) % n][0] ?? "C";
@@ -122,6 +123,15 @@ export function barEvents(bars, barIdx, kui = true, drumPattern = null) {
   for (const [beat, chord] of [[0.5, a], [1.5, a], [2.5, c], [3.5, kui ? next : c]]) {
     ev.push({ beat, type: "stab", chord, durBeats: 0.2 });
   }
+  // スウィング: 8分裏（x.5拍）のドラム/スタブ/ベースを遅らせる。
+  // コードチェンジと食い（3.75拍）は動かさない（進行の骨格を崩さない）。
+  const delay = normalizeSwing(swing) / 6; // 最大で三連符の裏（2/3拍）まで
+  if (delay > 0) {
+    for (const e of ev) {
+      const frac = e.beat - Math.floor(e.beat);
+      if (e.type !== "chord" && Math.abs(frac - 0.5) < 1e-9) e.beat += delay;
+    }
+  }
   return ev.sort((x, y) => x.beat - y.beat);
 }
 
@@ -134,9 +144,41 @@ const INSTRUMENT_WAVE = {
 export function createSynthPlayer(ctx, getState) {
   const master = ctx.createGain();
   master.gain.value = 0.9;
+  // エフェクト（簡易シンセのみ）: 生成IRリバーブ＋付点8分ディレイ。
+  // どちらもマスターからのセンドで、量0なら実質バイパス。
+  let reverbGain = null, delayGain = null, delayNode = null;
+  if (typeof ctx.createConvolver === "function" && typeof ctx.createBuffer === "function") {
+    const irLen = Math.floor(ctx.sampleRate * 1.8);
+    const ir = ctx.createBuffer(2, irLen, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch);
+      for (let i = 0; i < irLen; i++)
+        d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / irLen, 2.4);
+    }
+    const conv = ctx.createConvolver();
+    conv.buffer = ir;
+    reverbGain = ctx.createGain();
+    master.connect(conv); conv.connect(reverbGain);
+  }
+  if (typeof ctx.createDelay === "function") {
+    delayNode = ctx.createDelay(2);
+    const fb = ctx.createGain(); fb.gain.value = 0.35;
+    const damp = ctx.createBiquadFilter();
+    damp.type = "lowpass"; damp.frequency.value = 2800;
+    delayGain = ctx.createGain();
+    master.connect(delayNode);
+    delayNode.connect(damp); damp.connect(fb); fb.connect(delayNode);
+    delayNode.connect(delayGain);
+  }
+  function applyFx() {
+    const fx = normalizeFx(getState().fx);
+    if (reverbGain) reverbGain.gain.value = fx.reverb * 0.55;
+    if (delayGain) delayGain.gain.value = fx.delay * 0.4;
+    if (delayNode) delayNode.delayTime.value = (60 / getState().bpm) * 0.75; // 付点8分
+  }
   // トラック別ミキサー（音量/パン/ミュート/ソロ）。再生中も次に鳴る音から反映。
   const trackBus = {};
-  for (const id of ["chord", "bass", "drums", "stab"]) {
+  for (const id of ["melody", "chord", "bass", "drums", "stab"]) {
     const g = ctx.createGain();
     let head = g;
     if (typeof ctx.createStereoPanner === "function") {
@@ -155,6 +197,8 @@ export function createSynthPlayer(ctx, getState) {
   const analyser = ctx.createAnalyser();
   analyser.fftSize = 2048;
   master.connect(analyser);
+  if (reverbGain) reverbGain.connect(analyser);
+  if (delayGain) delayGain.connect(analyser);
   analyser.connect(ctx.destination);
 
   // ノイズバッファ（スネア／ハット用）
@@ -248,13 +292,24 @@ export function createSynthPlayer(ctx, getState) {
     track(src);
   }
 
+  function melodyVoice(midi, t, durSec) {
+    const osc = ctx.createOscillator();
+    osc.type = "triangle";
+    osc.frequency.value = midiToFreq(midi);
+    osc.connect(envGain(t, 0.2, durSec, 0.008, 0.45, "melody"));
+    osc.start(t);
+    osc.stop(t + durSec + 0.05);
+    track(osc);
+  }
+
   function scheduleBar(barIdx, barStartTime) {
-    const { bars, intensity, kuiFlags, drumPattern } = getState();
+    const { bars, intensity, kuiFlags, drumPattern, melody, swing } = getState();
     applyMixer();
+    applyFx();
     const kui = kuiFlags ? !!kuiFlags[((barIdx % bars.length) + bars.length) % bars.length] : true;
     const spb = secPerBeat();
     const now = ctx.currentTime;
-    for (const e of barEvents(bars, barIdx, kui, drumPattern)) {
+    for (const e of barEvents(bars, barIdx, kui, drumPattern, swing)) {
       const t = barStartTime + e.beat * spb;
       if (t < now + 0.005) continue; // 途中再開で過去分は鳴らさない
       const dur = Math.max(e.durBeats * spb, 0.06);
@@ -264,6 +319,14 @@ export function createSynthPlayer(ctx, getState) {
       else if (e.type === "snare") { noise(t, 0.13, 0.28, "bandpass", 1900); }
       else if (e.type === "hat") noise(t, e.open ? 0.18 : 0.045, e.open ? 0.1 : 0.07, "highpass", 7500);
       else if (e.type === "stab" && intensity >= 0.5) chordVoice(e.chord, t, dur, 0.06, "stab");
+    }
+    // メロディ（ピアノロールで置いたノート。ループ内小節に一致する分だけ）
+    const loopBar = ((barIdx % bars.length) + bars.length) % bars.length;
+    for (const e of melodyEvents(melody ?? [], swing)) {
+      if (e.bar !== loopBar) continue;
+      const t = barStartTime + e.beat * spb;
+      if (t < now + 0.005) continue;
+      melodyVoice(e.midi, t, Math.max(e.durBeats * spb, 0.06));
     }
   }
 

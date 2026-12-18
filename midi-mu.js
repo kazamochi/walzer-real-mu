@@ -20,6 +20,7 @@
 //  - BPM・拍位置（曲頭＝1小節頭）の推定がずれていれば全体がずれる。
 import { barEvents, chordMidis, bassMidi } from "./synth-mu.js";
 import { normalizeMixer, mixerGain } from "./daw-mu.js";
+import { melodyEvents } from "./melody-mu.js";
 
 export const MIDI_PPQ = 480; // 1拍のティック数
 
@@ -78,7 +79,7 @@ const metaText = (type, s) => {
 export function buildMidi({
   bars, bpm, kuiFlags = null, kuiAdvances = null,
   bassNotes = null, intensity = 0.7, title = "Walzer Mu",
-  drumPattern = null, mixer = null,
+  drumPattern = null, mixer = null, melody = null, swing = 0,
 }) {
   // ミキサーはMIDIではベロシティに反映（ミュート/ソロ外は書き出さない。
   // パンはMIDIのCC10で近似する）
@@ -111,11 +112,13 @@ export function buildMidi({
   const bassTrack = [{ tick: 0, order: 0, bytes: metaText(0x03, "Bass (mu)") },
     { tick: 0, order: 1, bytes: [0xc1, 33] }]; // Electric Bass (finger)
   const drumTrack = [{ tick: 0, order: 0, bytes: metaText(0x03, "Drums (mu)") }];
+  const melodyTrack = [{ tick: 0, order: 0, bytes: metaText(0x03, "Melody (mu)") },
+    { tick: 0, order: 1, bytes: [0xc2, 80] }]; // Lead 1 (square) ch3
   const panCc = (track, channel, trackId) => {
     if (mixer) track.push({ tick: 0, order: 2,
       bytes: [0xb0 | channel, 10, Math.round((mix[trackId].pan + 1) * 63.5)] });
   };
-  panCc(chordTrack, 0, "chord"); panCc(bassTrack, 1, "bass"); panCc(drumTrack, 9, "drums");
+  panCc(chordTrack, 0, "chord"); panCc(bassTrack, 1, "bass"); panCc(drumTrack, 9, "drums"); panCc(melodyTrack, 2, "melody");
 
   const addNote = (track, channel, midi, startBeat, durBeats, velocity) => {
     const start = beatToTick(startBeat);
@@ -126,14 +129,14 @@ export function buildMidi({
     return 1;
   };
 
-  let chordNotes = 0, bassCount = 0, drumNotes = 0, kuiBars = 0;
+  let chordNotes = 0, bassCount = 0, drumNotes = 0, kuiBars = 0, melodyCount = 0;
   const useEstimatedBass = Array.isArray(bassNotes) && bassNotes.length > 0;
 
   for (let i = 0; i < n; i++) {
     // 最後の小節は次が無いので食わない（ループ前提の先取りを入れない）
     const kui = i < n - 1 && (kuiFlags ? !!kuiFlags[i] : false);
     if (kui) kuiBars++;
-    const events = barEvents(bars, i, kui, drumPattern).map((e) => ({ ...e }));
+    const events = barEvents(bars, i, kui, drumPattern, swing).map((e) => ({ ...e }));
 
     // 食いの前倒し量を判別結果に合わせる（既定は4拍目末尾＝0.25拍）
     if (kui && kuiAdvances?.[i] != null) {
@@ -176,7 +179,17 @@ export function buildMidi({
         bassCount += addNote(bassTrack, 1, note.midi, note.beat, note.durBeats, vel("bass", note.velocity ?? 96));
   }
 
-  const tracks = [conductor, chordTrack, bassTrack, drumTrack]
+  // メロディ（ピアノロール）。ミキサーのメロディ音量/ミュート/ソロを反映。
+  for (const e of melodyEvents(melody ?? [], swing)) {
+    if (e.bar < 0 || e.bar >= n) continue;
+    if (vel("melody", 96) > 0)
+      melodyCount += addNote(melodyTrack, 2, e.midi, e.bar * 4 + e.beat, e.durBeats, vel("melody", 96));
+  }
+
+  // メロディが無い時は空トラックを増やさない（従来の4トラックのまま）
+  const tracks = (melodyCount > 0
+    ? [conductor, chordTrack, bassTrack, drumTrack, melodyTrack]
+    : [conductor, chordTrack, bassTrack, drumTrack])
     .map((events) => buildTrack(events, totalTicks));
   const header = [
     0x4d, 0x54, 0x68, 0x64, // "MThd"
@@ -191,7 +204,7 @@ export function buildMidi({
   for (const t of tracks) { bytes.set(t, off); off += t.length; }
   return {
     bytes,
-    stats: { bars: n, chordNotes, bassNotes: bassCount, drumNotes, kuiBars },
+    stats: { bars: n, chordNotes, bassNotes: bassCount, drumNotes, kuiBars, melodyNotes: melodyCount },
   };
 }
 

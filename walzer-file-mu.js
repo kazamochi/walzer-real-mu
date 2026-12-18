@@ -16,7 +16,8 @@
 // 音声・ステム自体は含めない（ファイルが巨大になるため）。
 // 元音源モードやステム再生は、元の音声ファイルを再度解析した時だけ使える。
 
-import { normalizeMixer, normalizeDrumPattern } from "./daw-mu.js";
+import { normalizeMixer, normalizeDrumPattern, normalizeFx, normalizeSwing } from "./daw-mu.js";
+import { normalizeMelody } from "./melody-mu.js";
 
 export const WALZER_FORMAT = "walzer-mu";
 export const WALZER_VERSION = 1;
@@ -28,6 +29,7 @@ const KUI_MODES = new Set(["detected", "on", "off"]);
 export function buildWalzerData({
   bars, bpm, kui = null, kuiMode = "detected",
   instrument = "keys", title = "", mixer = null, drumPattern = null,
+  melody = null, fx = null, swing = 0,
 }) {
   return {
     format: WALZER_FORMAT,
@@ -50,6 +52,9 @@ export function buildWalzerData({
       : null,
     mixer: mixer ? normalizeMixer(mixer) : null,
     drumPattern: drumPattern ? normalizeDrumPattern(drumPattern) : null,
+    melody: melody ? normalizeMelody(melody, bars.length) : null,
+    fx: fx ? normalizeFx(fx) : null,
+    swing: normalizeSwing(swing),
     exportedAt: new Date().toISOString(),
   };
 }
@@ -118,5 +123,8 @@ export function parseWalzerData(input) {
     title: String(data.title ?? ""),
     mixer: data.mixer ? normalizeMixer(data.mixer) : null,
     drumPattern: data.drumPattern ? normalizeDrumPattern(data.drumPattern) : null,
+    melody: Array.isArray(data.melody) ? normalizeMelody(data.melody, bars.length) : null,
+    fx: data.fx ? normalizeFx(data.fx) : null,
+    swing: normalizeSwing(data.swing),
   };
 }

@@ -180,6 +180,15 @@ export function applyEdit(state, op) {
       clearKuiAround(a);
       return next;
     }
+    case "moveBar": {
+      // 小節を並べ替える（ドラッグ移動／←→ボタン）。境界の食い判別は
+      // 並びが変わるため全て無効化する（嘘の判別を残さない）。
+      checkBar(op.from); checkBar(op.to);
+      const [moved] = next.bars.splice(op.from, 1);
+      next.bars.splice(op.to, 0, moved);
+      if (next.kui) next.kui = next.kui.map(() => null);
+      return next;
+    }
     default:
       throw new Error(`不明な編集操作です: ${op?.type}`);
   }

@@ -7,6 +7,7 @@
 // （エンジン側にトラック別ゲイン／パターン差し替えの口が無いため）。
 
 export const MIXER_TRACKS = [
+  ["melody", "メロディ"],
   ["chord", "コード"],
   ["bass", "ベース"],
   ["drums", "ドラム"],
@@ -106,6 +107,39 @@ export function transposeBars(bars, semitones) {
   return bars.map((b) => b.map((c) => transposeChordName(c, semitones)));
 }
 
+// ---------- エフェクト／スウィング／タップテンポ（2026-12-18） ----------
+// エフェクトは簡易シンセ再生のみ（MIDI・本物エンジンには反映されない）。
+// スウィングは簡易シンセとMIDIの8分裏タイミングに反映される。
+export function defaultFx() { return { reverb: 0.25, delay: 0 }; }
+export function normalizeFx(input) {
+  const out = defaultFx();
+  if (!input || typeof input !== "object") return out;
+  if (Number.isFinite(Number(input.reverb))) out.reverb = clamp(Number(input.reverb), 0, 1);
+  if (Number.isFinite(Number(input.delay))) out.delay = clamp(Number(input.delay), 0, 1);
+  return out;
+}
+export const normalizeSwing = (v) =>
+  clamp(Number.isFinite(Number(v)) ? Number(v) : 0, 0, 1);
+// タップ時刻列（ms）からBPMを推定。2秒以上空いたら区切り直し、
+// 直近8区間の中央値を使う（外れタップに引きずられない）。
+export function tapTempoBpm(tapsMs) {
+  if (!Array.isArray(tapsMs) || tapsMs.length < 2) return null;
+  const taps = [...tapsMs].filter(Number.isFinite).sort((a, b) => a - b);
+  let start = 0;
+  for (let i = 1; i < taps.length; i++)
+    if (taps[i] - taps[i - 1] > 2000) start = i;
+  const recent = taps.slice(start);
+  if (recent.length < 2) return null;
+  const intervals = [];
+  for (let i = 1; i < recent.length; i++) intervals.push(recent[i] - recent[i - 1]);
+  const used = intervals.slice(-8).sort((a, b) => a - b);
+  const median = used.length % 2
+    ? used[(used.length - 1) / 2]
+    : (used[used.length / 2 - 1] + used[used.length / 2]) / 2;
+  if (!(median > 0)) return null;
+  return clamp(Math.round(60000 / median), 40, 240);
+}
+
 // ---------- 自動保存（localStorage用シリアライズ） ----------
 export const AUTOSAVE_KEY = "walzer-mu-autosave-v1";
 export function buildAutosave(state) {
@@ -116,6 +150,8 @@ export function buildAutosave(state) {
     kuiMode: state.kuiMode ?? "detected", instrument: state.instrument ?? "keys",
     intensity: state.intensity ?? 0.7, exportBase: state.exportBase ?? "walzer-song",
     mixer: normalizeMixer(state.mixer), drumPattern: normalizeDrumPattern(state.drumPattern),
+    melody: Array.isArray(state.melody) ? state.melody : [],
+    fx: normalizeFx(state.fx), swing: normalizeSwing(state.swing),
   });
 }
 // 壊れていたら例外（呼び出し側で捨てて通常起動する）
@@ -136,6 +172,8 @@ export function parseAutosave(text) {
     intensity: clamp(Number.isFinite(Number(d.intensity)) ? Number(d.intensity) : 0.7, 0, 1),
     exportBase: String(d.exportBase ?? "walzer-song"),
     mixer: normalizeMixer(d.mixer), drumPattern: normalizeDrumPattern(d.drumPattern),
+    melody: Array.isArray(d.melody) ? d.melody : [],
+    fx: normalizeFx(d.fx), swing: normalizeSwing(d.swing),
     savedAt: String(d.savedAt ?? ""),
   };
 }
