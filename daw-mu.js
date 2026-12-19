@@ -151,6 +151,7 @@ export function buildAutosave(state) {
     intensity: state.intensity ?? 0.7, exportBase: state.exportBase ?? "walzer-song",
     mixer: normalizeMixer(state.mixer), drumPattern: normalizeDrumPattern(state.drumPattern),
     melody: Array.isArray(state.melody) ? state.melody : [],
+    sections: Array.isArray(state.sections) ? state.sections : [],
     fx: normalizeFx(state.fx), swing: normalizeSwing(state.swing),
   });
 }
@@ -173,6 +174,7 @@ export function parseAutosave(text) {
     exportBase: String(d.exportBase ?? "walzer-song"),
     mixer: normalizeMixer(d.mixer), drumPattern: normalizeDrumPattern(d.drumPattern),
     melody: Array.isArray(d.melody) ? d.melody : [],
+    sections: Array.isArray(d.sections) ? d.sections : [],
     fx: normalizeFx(d.fx), swing: normalizeSwing(d.swing),
     savedAt: String(d.savedAt ?? ""),
   };

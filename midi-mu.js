@@ -40,11 +40,9 @@ function vlq(value) {
 }
 
 function textBytes(s) {
-  // トラック名・マーカーはASCII化（Cubaseでの文字化け回避）
-  return [...String(s)].map((c) => {
-    const code = c.codePointAt(0);
-    return code >= 0x20 && code < 0x7f ? code : 0x3f; // "?"
-  });
+  // トラック名・マーカーはUTF-8（セクション名の日本語を残すため。
+  // 古いDAWでは文字化けする可能性あり）
+  return [...new TextEncoder().encode(String(s))];
 }
 
 // events: [{tick, order, bytes}] をデルタタイム付きバイト列へ。
@@ -79,7 +77,7 @@ const metaText = (type, s) => {
 export function buildMidi({
   bars, bpm, kuiFlags = null, kuiAdvances = null,
   bassNotes = null, intensity = 0.7, title = "Walzer Mu",
-  drumPattern = null, mixer = null, melody = null, swing = 0,
+  drumPattern = null, mixer = null, melody = null, swing = 0, sections = null,
 }) {
   // ミキサーはMIDIではベロシティに反映（ミュート/ソロ外は書き出さない。
   // パンはMIDIのCC10で近似する）
@@ -101,9 +99,11 @@ export function buildMidi({
     bytes: [0xff, 0x51, 0x03, (mpqn >> 16) & 0xff, (mpqn >> 8) & 0xff, mpqn & 0xff],
   });
   bars.forEach((b, i) => {
+    const label = Array.isArray(sections) ? String(sections[i] ?? "").trim() : "";
     conductor.push({
       tick: i * 4 * MIDI_PPQ, order: 3,
-      bytes: metaText(0x06, `${i + 1}: ${b.join(" ")}`), // マーカー
+      // セクション名があればマーカー先頭に付ける
+      bytes: metaText(0x06, label ? `${label} | ${i + 1}: ${b.join(" ")}` : `${i + 1}: ${b.join(" ")}`),
     });
   });
 

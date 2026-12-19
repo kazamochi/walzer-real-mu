@@ -348,3 +348,47 @@ mochi「毎日５つ」2日目。検証方法と限界を最初に:
 GitHub Pages反映対象: index.html / app-mu.js / melody-mu.js（新規）/
 daw-mu.js / synth-mu.js / midi-mu.js / edit-mu.js / walzer-file-mu.js /
 README-mu.md。
+
+## 毎日5つブラッシュアップ（2026-12-19）
+mochi「毎日５つ」3日目。検証方法と限界を最初に:
+- 検証: `node --check`全JS、`test-daw3-mu.mjs`新規（下記数値）、既存
+  test-daw/test-daw2/test-edit/test-midi/test-synth/test-kui/
+  test-stem-tools/test-library/compile-check 全て通過。ローカルサーバーで
+  index/app/arrange/melody/synth/midi/daw/walzer-file が全てHTTP 200、
+  index.htmlのid重複なし・app参照idの欠落なしを確認。
+- **未確認**: ブラウザ実機での表示・操作・音（WAV描画の実音と所要時間、
+  カウントインの聴こえ方、ドラッグの押しやすさ）。mochiの確認待ち。
+- **正直な限界**: WAV書き出しとカウントイン/メトロノームは簡易シンセの
+  音・再生のみ（本物エンジン再生には未反映、画面に明記）。WAVは
+  OfflineAudioContext描画で最大10分。MIDIマーカーはUTF-8化したため
+  古いDAWでは日本語が文字化けする可能性あり。
+
+進んだ5点:
+1. **伴奏WAV書き出し**: 簡易シンセをOfflineAudioContextで描画し
+   `<名前>_accomp-mu.wav` 保存（1/2ループ、末尾残響2秒、最大10分で
+   超えたら理由付きエラー）。ミキサー/エフェクト/スウィング/メロディ/
+   食い設定込み、メトロノームは入れない。計画検証: 4小節BPM120×2
+   ループ=音楽16秒+残響2秒=793800フレーム、モック描画388音・
+   最終発音15.93秒。
+2. **カウントイン＋メトロノーム**（簡易シンセのみ）: 固定バーに
+   チェック追加。カウントイン1小節はクリック4拍（頭アクセント）の後に
+   本編開始、カウンターに「カウントイン n/4」表示、途中で止めると
+   頭に戻る。メトロノームは毎拍クリック（1拍目アクセント）。
+3. **ピアノロール音域拡張**: C4〜B5→C3〜B6。表示は2オクターブ窓の
+   ままオクターブ切替（C3〜/C4〜/C5〜）で動かす。旧ノート・旧保存は
+   そのまま読める（test-daw2の範囲外期待値は新音域に更新）。
+4. **小節ドラッグ並べ替え**: 小節カードをドラッグ＆ドロップで移動
+   （既存moveBar経由。メロディ・セクション追従、食い判別は無効化、
+   Undo可）。◀▶ボタンも従来通り。
+5. **セクションラベル**（arrange-mu.js新規）: 選択小節に
+   Intro/Aメロ/サビ等の名前（最大24字）。カードに緑バッジ、
+   ジャンプボタン一覧、MIDIマーカー先頭・Walzer形式・自動保存に保存
+   （旧ファイルも読める）。挿入/複製/削除/移動/範囲コピペに追従
+   （複製先にはラベルを付けない）。
+
+次回候補: 拍子・テンポ変化、ピアノロールのドラッグ入力/複数小節表示、
+録音・オーディオトラック配置、ループ範囲再生（A-B）、
+本物エンジンへのメロディ/ミキサー反映方法の調査。
+GitHub Pages反映対象: index.html / app-mu.js / arrange-mu.js（新規）/
+melody-mu.js / synth-mu.js / midi-mu.js / daw-mu.js / walzer-file-mu.js /
+README-mu.md。

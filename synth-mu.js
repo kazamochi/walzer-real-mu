@@ -12,6 +12,7 @@
 
 import { drumPatternEvents, normalizeMixer, mixerGain, normalizeFx, normalizeSwing } from "./daw-mu.js";
 import { melodyEvents } from "./melody-mu.js";
+import { countInClicks } from "./arrange-mu.js";
 
 const ROOT_PC = {
   C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5,
@@ -292,6 +293,17 @@ export function createSynthPlayer(ctx, getState) {
     track(src);
   }
 
+  // メトロノーム／カウントインのクリック（1拍目は高く強く）
+  function clickVoice(t, accent) {
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.value = accent ? 1568 : 1046;
+    osc.connect(envGain(t, accent ? 0.22 : 0.13, 0.07, 0.002, 0.1, "drums"));
+    osc.start(t);
+    osc.stop(t + 0.12);
+    track(osc);
+  }
+
   function melodyVoice(midi, t, durSec) {
     const osc = ctx.createOscillator();
     osc.type = "triangle";
@@ -303,7 +315,14 @@ export function createSynthPlayer(ctx, getState) {
   }
 
   function scheduleBar(barIdx, barStartTime) {
-    const { bars, intensity, kuiFlags, drumPattern, melody, swing } = getState();
+    const { bars, intensity, kuiFlags, drumPattern, melody, swing, metronome } = getState();
+    if (metronome) {
+      const spb0 = secPerBeat();
+      for (let beat = 0; beat < 4; beat++) {
+        const t = barStartTime + beat * spb0;
+        if (t >= ctx.currentTime + 0.005) clickVoice(t, beat === 0);
+      }
+    }
     applyMixer();
     applyFx();
     const kui = kuiFlags ? !!kuiFlags[((barIdx % bars.length) + bars.length) % bars.length] : true;
@@ -343,14 +362,20 @@ export function createSynthPlayer(ctx, getState) {
     analyser,
     get playing() { return timer !== null; },
     // fromTotalPos: 通算秒（ループ回数込み）。途中位置からでも再開できる。
-    start(fromTotalPos = 0) {
+    // countInBars: 開始前にクリックだけ鳴らす小節数（0〜2）。その間
+    // totalPos() は負になる（呼び出し側でカウントイン表示に使う）。
+    start(fromTotalPos = 0, { countInBars = 0 } = {}) {
       this.pauseNodes();
       const spBar = secPerBar();
       const barFloat = fromTotalPos / spBar;
       const barIdx = Math.floor(barFloat);
       const phase = barFloat - barIdx;
-      const ctxStart = ctx.currentTime + 0.06;
-      clock = { ctxStart, posStart: fromTotalPos };
+      const clicks = countInClicks(countInBars);
+      const countInSec = clicks.length ? (clicks[clicks.length - 1].beat + 1) * secPerBeat() : 0;
+      const clickStart = ctx.currentTime + 0.06;
+      for (const c of clicks) clickVoice(clickStart + c.beat * secPerBeat(), c.accent);
+      const ctxStart = clickStart + countInSec;
+      clock = { ctxStart, posStart: fromTotalPos, countInSec };
       scheduleBar(barIdx, ctxStart - phase * spBar);
       nextBarIdx = barIdx + 1;
       nextBarTime = ctxStart + (1 - phase) * spBar;
@@ -366,14 +391,26 @@ export function createSynthPlayer(ctx, getState) {
     },
     // 停止して通算位置（秒）を返す。再開時にそのまま渡せる。
     pause() {
-      const pos = this.totalPos();
+      const pos = Math.max(0, this.totalPos()); // カウントイン中は頭に戻す
       this.pauseNodes();
       clock = null;
       return pos;
     },
     totalPos() {
       if (!clock) return 0;
+      // カウントイン中だけ負（開始位置の手前）。通常開始の0.06秒待ちは0扱い。
+      if (clock.countInSec > 0 && ctx.currentTime < clock.ctxStart)
+        return clock.posStart - (clock.ctxStart - ctx.currentTime);
       return clock.posStart + Math.max(0, ctx.currentTime - clock.ctxStart);
+    },
+    // OfflineAudioContext用: タイマーを使わず全小節を一括スケジュールする。
+    // 呼び出し側が startRendering() する。戻り値は音楽部分の秒数。
+    renderOffline(loops = 1) {
+      const { bars } = getState();
+      const totalBars = bars.length * Math.max(1, Math.min(4, Math.floor(loops) || 1));
+      const spBar = secPerBar();
+      for (let i = 0; i < totalBars; i++) scheduleBar(i, 0.05 + i * spBar);
+      return totalBars * spBar;
     },
     position() {
       const total = this.totalPos();

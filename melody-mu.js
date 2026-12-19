@@ -1,10 +1,13 @@
 // メロディ・ピアノロール（DAW化 2026-12-18）-mu
-// 選択小節を16ステップ×2オクターブ（C4=60〜B5=83）で編集する純粋ロジック。
-// ノート: { bar, step(0-15), midi(60-83), lenSteps(1|2|4|8) }
+// 選択小節を16ステップ×表示2オクターブで編集する純粋ロジック。
+// 音域はC3=48〜B6=95（2026-12-19拡張。表示窓はオクターブ切替で動かす）。
+// ノート: { bar, step(0-15), midi(48-95), lenSteps(1|2|4|8) }
 // 小節の挿入・複製・削除・移動・貼り付け・移調に追従させる（置き去りにしない）。
 
-export const MELODY_MIN_MIDI = 60; // C4
-export const MELODY_MAX_MIDI = 83; // B5
+export const MELODY_MIN_MIDI = 48; // C3
+export const MELODY_MAX_MIDI = 95; // B6
+// ピアノロール表示窓（2オクターブ）の下限候補
+export const ROLL_WINDOWS = [48, 60, 72]; // C3〜 / C4〜 / C5〜
 export const MELODY_LENGTHS = [1, 2, 4, 8];
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 export const midiName = (midi) => `${NOTE_NAMES[((midi % 12) + 12) % 12]}${Math.floor(midi / 12) - 1}`;
@@ -49,7 +52,7 @@ export function toggleMelodyNote(melody, bar, step, midi, lenSteps = 2) {
   if (!Number.isInteger(bar) || bar < 0) throw new Error(`小節番号が範囲外です: ${bar}`);
   if (!Number.isInteger(step) || step < 0 || step > 15) throw new Error(`ステップが範囲外です: ${step}`);
   if (!Number.isInteger(midi) || midi < MELODY_MIN_MIDI || midi > MELODY_MAX_MIDI)
-    throw new Error(`音高が範囲外です: ${midi}（C4〜B5）`);
+    throw new Error(`音高が範囲外です: ${midi}（C3〜B6）`);
   const exists = cur.some((n) => n.bar === bar && n.step === step && n.midi === midi);
   if (exists)
     return { melody: cur.filter((n) => !(n.bar === bar && n.step === step && n.midi === midi)), placed: false };
