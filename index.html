@@ -172,7 +172,7 @@
   .rollGrid{display:grid;grid-template-columns:3.2rem repeat(16,1fr);gap:2px;align-items:center;margin-top:.4rem}
   .rollLabel{font-size:.72rem;color:#aab3c5;text-align:right;padding-right:.35rem;font-variant-numeric:tabular-nums}
   .rollLabel.black{color:#6b768c}
-  .rollCell{padding:.34rem 0;font-size:.6rem;background:#232838;color:#4a5468;border:1px solid #2b3247;border-radius:.25rem;cursor:pointer}
+  .rollCell{touch-action:none;padding:.34rem 0;font-size:.6rem;background:#232838;color:#4a5468;border:1px solid #2b3247;border-radius:.25rem;cursor:pointer}
   .rollCell.blackRow{background:#171c28}
   .rollCell.beatHead{border-color:#4f7cff66}
   .rollCell.on{background:#2ea043;color:#fff;border-color:#7ee787}
@@ -246,6 +246,8 @@ WAV保存は16bit/44.1kHzステレオで、長い曲ほどファイルが大き�
 <label style="margin:0">WAVループ <select id="wavLoops" style="padding:.45rem">
 <option value="1" selected>1回</option><option value="2">2回</option></select></label>
 <button id="exportWalzerBtn" type="button" class="stemBtn">Walzer形式で保存（.json）</button>
+<button id="exportTextCopyBtn" type="button" class="stemBtn">コード進行テキストをコピー</button>
+<button id="exportTextBtn" type="button" class="stemBtn">コード進行テキスト保存（.txt）</button>
 <label style="margin:0">Walzer形式を読み込む
 <input id="importWalzerFile" type="file" accept=".json,application/json"></label>
 </div>
@@ -328,6 +330,11 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <h3 style="font-size:.95rem;margin:.9rem 0 .2rem">ドラムパターン編集（16ステップ、クリックでON/OFF。2・4拍目のスネア＝裏打ち）</h3>
 <div id="drumGrid" class="drumGrid"></div>
 <div class="editRow">
+<strong>プリセット:</strong>
+<span id="drumPresets" style="display:inline-flex;flex-wrap:wrap;gap:.35rem"></span>
+<small style="color:#aab3c5">現在のパターンを上書きします</small>
+</div>
+<div class="editRow">
 <button id="drumResetBtn" type="button" class="editBtn">ドラムを既定に戻す</button>
 <small style="color:#aab3c5">既定: キック0/1.75/2.5拍、スネア1/3/3.75拍、ハット8分（3.5拍オープン）</small>
 </div>
@@ -347,6 +354,23 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <span id="rangeInfo" style="color:#aab3c5;font-size:.9rem"></span>
 </div>
 <div class="editRow">
+<strong>A-Bループ:</strong>
+<label style="margin:0"><input id="loopEnabled" type="checkbox"> 有効</label>
+<label style="margin:0"><input id="loopStart" type="number" min="1" value="1"> 小節目〜</label>
+<label style="margin:0"><input id="loopEnd" type="number" min="1" value="8"> 小節目</label>
+<button id="loopSetABtn" type="button" class="editBtn">選択小節をAに</button>
+<button id="loopSetBBtn" type="button" class="editBtn">選択小節をBに</button>
+<span id="loopInfo" style="color:#aab3c5;font-size:.9rem"></span>
+<small style="color:#aab3c5">簡易シンセ再生と伴奏WAV書き出しに反映（本物エンジン再生・事前描画mp3には未反映）。範囲末尾の食いはA点のコードを先取りします</small>
+</div>
+<div class="editRow">
+<strong>プロジェクト:</strong>
+<label style="margin:0">名前 <input id="projectName" type="text" maxlength="40" placeholder="曲名など" style="width:11rem;padding:.4rem"></label>
+<button id="projectSaveBtn" type="button" class="editBtn">名前を付けて保存</button>
+<span id="projectList" style="color:#aab3c5;font-size:.9rem"></span>
+<small style="color:#aab3c5">このブラウザに最大20件（同名は上書き）。自動保存とは別枠で、音声・ステムは含みません</small>
+</div>
+<div class="editRow">
 <strong>自動保存:</strong> <span id="autosaveInfo" style="color:#aab3c5;font-size:.9rem">編集・取り込みのたびにこのブラウザへ保存し、次回開いた時に復元します（音声・ステムは含みません）</span>
 <button id="autosaveClearBtn" type="button" class="editBtn">自動保存を消す</button>
 </div>
@@ -354,7 +378,7 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 
 <section id="melodyBox" style="background:#1a1f2b;border:1px solid #2ea043;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
 <h2 style="font-size:1.05rem;margin:.1rem 0 .4rem">メロディ・ピアノロール＋エフェクト＋スウィング</h2>
-<p style="font-size:.9rem">選択中の小節（コードカードをクリックで切替）に、16ステップ×表示2オクターブ（音域C3〜B6、表示窓はオクターブ切替）でメロディを置けます。セルをクリックで置く／消す（置いた音はその場で鳴ります）。
+<p style="font-size:.9rem">選択中の小節（コードカードをクリックで切替）に、16ステップ×表示2オクターブ（音域C3〜B6、表示窓はオクターブ切替）でメロディを置けます。セルをクリックで置く／消す（置いた音はその場で鳴ります）。置いたノートは<strong>ドラッグで移動</strong>、<strong>Shift+ドラッグで長さ変更</strong>できます（移動先に別のノートがある時は動きません）。
 メロディは<strong>簡易シンセ再生とMIDI書き出し（メロディトラック）</strong>に反映され、ミキサーの「メロディ」で音量・パン・ミュート/ソロも効きます。
 小節の追加・複製・削除・移動・範囲コピペ・移調にも追従します（移調でC3〜B6の外へ出た音は消えます）。
 <strong>本物エンジン再生にはメロディ・エフェクト・スウィングは未反映</strong>です（エンジンに差し替えの口が無いため）。</p>

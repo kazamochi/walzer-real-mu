@@ -18,7 +18,7 @@
 
 import { normalizeMixer, normalizeDrumPattern, normalizeFx, normalizeSwing } from "./daw-mu.js";
 import { normalizeMelody } from "./melody-mu.js";
-import { normalizeSections } from "./arrange-mu.js";
+import { normalizeSections, normalizeLoopRange } from "./arrange-mu.js";
 
 export const WALZER_FORMAT = "walzer-mu";
 export const WALZER_VERSION = 1;
@@ -30,7 +30,7 @@ const KUI_MODES = new Set(["detected", "on", "off"]);
 export function buildWalzerData({
   bars, bpm, kui = null, kuiMode = "detected",
   instrument = "keys", title = "", mixer = null, drumPattern = null,
-  melody = null, fx = null, swing = 0, sections = null,
+  melody = null, fx = null, swing = 0, sections = null, loopRange = null,
 }) {
   return {
     format: WALZER_FORMAT,
@@ -57,6 +57,7 @@ export function buildWalzerData({
     sections: sections ? normalizeSections(sections, bars.length) : null,
     fx: fx ? normalizeFx(fx) : null,
     swing: normalizeSwing(swing),
+    loopRange: loopRange ? normalizeLoopRange(loopRange, bars.length) : null,
     exportedAt: new Date().toISOString(),
   };
 }
@@ -129,5 +130,6 @@ export function parseWalzerData(input) {
     sections: Array.isArray(data.sections) ? normalizeSections(data.sections, bars.length) : null,
     fx: data.fx ? normalizeFx(data.fx) : null,
     swing: normalizeSwing(data.swing),
+    loopRange: data.loopRange ? normalizeLoopRange(data.loopRange, bars.length) : null,
   };
 }

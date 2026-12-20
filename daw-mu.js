@@ -6,6 +6,8 @@
 // 反映される。本物エンジン（walzerjs）再生には現状反映されない
 // （エンジン側にトラック別ゲイン／パターン差し替えの口が無いため）。
 
+import { normalizeLoopRange } from "./arrange-mu.js";
+
 export const MIXER_TRACKS = [
   ["melody", "メロディ"],
   ["chord", "コード"],
@@ -87,6 +89,30 @@ export function drumPatternEvents(pattern) {
   return ev.sort((a, b) => a.beat - b.beat);
 }
 
+// ドラムプリセット（2026-12-20）。ステップは16分位置。
+// どれも伴奏パターンの演出で、原曲の採譜ではない。
+export const DRUM_PRESETS = [
+  { id: "default", label: "既定（裏打ち）",
+    kick: [0, 7, 10], snare: [4, 12, 15], hat: [0, 2, 4, 6, 8, 10, 12, 14] },
+  { id: "rock8", label: "ロック8ビート",
+    kick: [0, 8], snare: [4, 12], hat: [0, 2, 4, 6, 8, 10, 12, 14] },
+  { id: "ballad", label: "バラード",
+    kick: [0, 10], snare: [4, 12], hat: [0, 4, 8, 12] },
+  { id: "beat16", label: "16ビート",
+    kick: [0, 7, 8, 10], snare: [4, 12],
+    hat: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] },
+  { id: "halftime", label: "ハーフタイム",
+    kick: [0, 10], snare: [8], hat: [0, 2, 4, 6, 8, 10, 12, 14] },
+  { id: "fourfloor", label: "四つ打ち",
+    kick: [0, 4, 8, 12], snare: [4, 12], hat: [2, 6, 10, 14] },
+];
+export function drumPresetPattern(id) {
+  const p = DRUM_PRESETS.find((x) => x.id === id);
+  if (!p) return null;
+  const row = (steps) => Array.from({ length: 16 }, (_, i) => steps.includes(i));
+  return { kick: row(p.kick), snare: row(p.snare), hat: row(p.hat) };
+}
+
 // ---------- 移調 ----------
 const SHARP_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const FLAT_NAMES = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
@@ -153,6 +179,7 @@ export function buildAutosave(state) {
     melody: Array.isArray(state.melody) ? state.melody : [],
     sections: Array.isArray(state.sections) ? state.sections : [],
     fx: normalizeFx(state.fx), swing: normalizeSwing(state.swing),
+    loopRange: normalizeLoopRange(state.loopRange, Array.isArray(state.bars) ? state.bars.length : 1),
   });
 }
 // 壊れていたら例外（呼び出し側で捨てて通常起動する）
@@ -176,6 +203,48 @@ export function parseAutosave(text) {
     melody: Array.isArray(d.melody) ? d.melody : [],
     sections: Array.isArray(d.sections) ? d.sections : [],
     fx: normalizeFx(d.fx), swing: normalizeSwing(d.swing),
+    loopRange: normalizeLoopRange(d.loopRange, d.bars.length),
     savedAt: String(d.savedAt ?? ""),
   };
+}
+
+// ---------- 名前付きプロジェクトスロット（2026-12-20） ----------
+// 自動保存（1件・上書き）とは別に、名前を付けて複数残せる。
+// 中身は自動保存と同じ形式（buildAutosaveの文字列）で、音声・ステムは含まない。
+export const PROJECTS_KEY = "walzer-mu-projects-v1";
+export const PROJECT_MAX = 20;
+export const PROJECT_NAME_MAX = 40;
+export function parseProjects(text) {
+  if (!text) return [];
+  let d;
+  try { d = JSON.parse(text); } catch (e) {
+    throw new Error(`プロジェクト一覧がJSONとして読めません: ${e.message}`);
+  }
+  if (!Array.isArray(d)) throw new Error("プロジェクト一覧の形式が違います。");
+  const seen = new Set();
+  const out = [];
+  for (const p of d) {
+    if (!p || typeof p !== "object") continue;
+    const name = String(p.name ?? "").trim().slice(0, PROJECT_NAME_MAX);
+    if (!name || seen.has(name) || typeof p.payload !== "string") continue;
+    try { parseAutosave(p.payload); } catch { continue; } // 壊れた1件で全滅させない
+    seen.add(name);
+    out.push({ name, savedAt: String(p.savedAt ?? ""), payload: p.payload });
+    if (out.length >= PROJECT_MAX) break;
+  }
+  return out;
+}
+export function serializeProjects(list) {
+  return JSON.stringify((Array.isArray(list) ? list : []).slice(0, PROJECT_MAX));
+}
+// 同名は上書きして先頭へ。20件を超えたら古いものから落とす。
+export function upsertProject(list, name, payload, savedAt = new Date().toISOString()) {
+  const n = String(name ?? "").trim().slice(0, PROJECT_NAME_MAX);
+  if (!n) throw new Error("プロジェクト名を入れてください。");
+  parseAutosave(payload); // 壊れた中身は保存しない
+  const rest = (Array.isArray(list) ? list : []).filter((p) => p.name !== n);
+  return [{ name: n, savedAt, payload }, ...rest].slice(0, PROJECT_MAX);
+}
+export function deleteProject(list, name) {
+  return (Array.isArray(list) ? list : []).filter((p) => p.name !== name);
 }

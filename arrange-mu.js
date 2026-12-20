@@ -112,3 +112,41 @@ export function wavRenderPlan({ barCount, bpm, loops = 1, tailSec = 2, sampleRat
     approxBytes: 44 + Math.ceil(durationSec * sampleRate) * 2 * 2, // 16bitステレオ
   };
 }
+
+// ---------- A-Bループ範囲（2026-12-20） ----------
+// start〜end（両端含む、0始まり）を繰り返す範囲。簡易シンセ再生と
+// 伴奏WAV書き出しに反映される（本物エンジン／事前描画mp3には未反映）。
+export function normalizeLoopRange(input, barCount) {
+  const n = Math.max(1, Math.floor(Number(barCount)) || 1);
+  if (!input || typeof input !== "object")
+    return { enabled: false, start: 0, end: n - 1 };
+  const clampBar = (v, dflt) => {
+    const x = Math.floor(Number(v));
+    return Number.isFinite(x) ? Math.max(0, Math.min(n - 1, x)) : dflt;
+  };
+  let start = clampBar(input.start, 0);
+  let end = clampBar(input.end, n - 1);
+  if (start > end) [start, end] = [end, start];
+  return { enabled: !!input.enabled, start, end };
+}
+// ループ1周分の小節数（無効時は曲全体）
+export function loopRangeLength(range, barCount) {
+  const r = normalizeLoopRange(range, barCount);
+  return r.enabled ? r.end - r.start + 1 : Math.max(1, Math.floor(Number(barCount)) || 1);
+}
+// barIdx の次に鳴らす小節。範囲外にいたら範囲の頭へ戻る。
+export function loopNextBar(range, barIdx, barCount) {
+  const n = Math.max(1, Math.floor(Number(barCount)) || 1);
+  const r = normalizeLoopRange(range, n);
+  if (!r.enabled) return (((barIdx + 1) % n) + n) % n;
+  if (barIdx < r.start || barIdx >= r.end) return r.start;
+  return barIdx + 1;
+}
+// 再生開始小節を範囲内へ寄せる（範囲外から始めたらA点から）
+export function loopStartBar(range, barIdx, barCount) {
+  const n = Math.max(1, Math.floor(Number(barCount)) || 1);
+  const r = normalizeLoopRange(range, n);
+  const b = ((Math.floor(barIdx) % n) + n) % n;
+  if (!r.enabled) return b;
+  return b >= r.start && b <= r.end ? b : r.start;
+}

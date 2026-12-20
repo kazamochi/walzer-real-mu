@@ -12,7 +12,7 @@
 
 import { drumPatternEvents, normalizeMixer, mixerGain, normalizeFx, normalizeSwing } from "./daw-mu.js";
 import { melodyEvents } from "./melody-mu.js";
-import { countInClicks } from "./arrange-mu.js";
+import { countInClicks, normalizeLoopRange, loopNextBar, loopStartBar } from "./arrange-mu.js";
 
 const ROOT_PC = {
   C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5,
@@ -93,10 +93,11 @@ export function bassMidi(name) {
 //  ベース: 0 / 0.75 / 1.5 / 2 / 2.75拍、食いは3.75拍で次ルート
 //  ドラム: キック0・1.75・2.5 / 裏打ちスネア1・3・3.75 / ハット8分（3.5オープン）
 //  スタブ: 8分の裏 0.5・1.5・2.5（現コード）・3.5（次コード）※強度0.5以上で鳴らす
-export function barEvents(bars, barIdx, kui = true, drumPattern = null, swing = 0) {
+export function barEvents(bars, barIdx, kui = true, drumPattern = null, swing = 0, nextBarIdx = null) {
   const n = bars.length;
   const b = bars[((barIdx % n) + n) % n].length ? bars[((barIdx % n) + n) % n] : ["C"];
-  const next = bars[(((barIdx + 1) % n) + n) % n][0] ?? "C";
+  const nextIdx = nextBarIdx == null ? barIdx + 1 : nextBarIdx;
+  const next = bars[((nextIdx % n) + n) % n][0] ?? "C";
   const ev = [];
   const chordEv = (beat, chord, durBeats) => ev.push({ beat, type: "chord", chord, durBeats });
 
@@ -209,8 +210,11 @@ export function createSynthPlayer(ctx, getState) {
 
   let timer = null;
   let clock = null; // { ctxStart, posStart } posStart=ループ内位置でなく通算秒
-  let nextBarIdx = 0;
+  let nextBarIdx = 0; // 次にスケジュールする曲内小節（A-Bループで折り返す）
   let nextBarTime = 0;
+  let loopCount = 0;
+  let timeline = []; // ライブ再生の小節開始時刻 [{bar, start, spBar, loops}]
+  let liveMode = false;
   const active = new Set();
 
   const secPerBeat = () => 60 / getState().bpm;
@@ -315,7 +319,9 @@ export function createSynthPlayer(ctx, getState) {
   }
 
   function scheduleBar(barIdx, barStartTime) {
-    const { bars, intensity, kuiFlags, drumPattern, melody, swing, metronome } = getState();
+    const { bars, intensity, kuiFlags, drumPattern, melody, swing, metronome, loopRange } = getState();
+    if (liveMode) timeline.push({ bar: ((barIdx % bars.length) + bars.length) % bars.length,
+      start: barStartTime, spBar: secPerBar(), loops: loopCount });
     if (metronome) {
       const spb0 = secPerBeat();
       for (let beat = 0; beat < 4; beat++) {
@@ -328,7 +334,8 @@ export function createSynthPlayer(ctx, getState) {
     const kui = kuiFlags ? !!kuiFlags[((barIdx % bars.length) + bars.length) % bars.length] : true;
     const spb = secPerBeat();
     const now = ctx.currentTime;
-    for (const e of barEvents(bars, barIdx, kui, drumPattern, swing)) {
+    const nextIdx = loopNextBar(loopRange, ((barIdx % bars.length) + bars.length) % bars.length, bars.length);
+    for (const e of barEvents(bars, barIdx, kui, drumPattern, swing, nextIdx)) {
       const t = barStartTime + e.beat * spb;
       if (t < now + 0.005) continue; // 途中再開で過去分は鳴らさない
       const dur = Math.max(e.durBeats * spb, 0.06);
@@ -353,9 +360,15 @@ export function createSynthPlayer(ctx, getState) {
     const ahead = ctx.currentTime + 0.15;
     while (nextBarTime < ahead) {
       scheduleBar(nextBarIdx, nextBarTime);
-      nextBarIdx += 1;
+      const { bars, loopRange } = getState();
+      const nb = loopNextBar(loopRange, nextBarIdx, bars.length);
+      if (nb <= nextBarIdx) loopCount += 1; // 折り返し（全体ループ／A-Bとも）
+      nextBarIdx = nb;
       nextBarTime += secPerBar();
     }
+    // 古いタイムラインを捨てる（現在小節の1つ前まで残す）
+    const now = ctx.currentTime;
+    while (timeline.length > 2 && timeline[1].start <= now) timeline.shift();
   }
 
   return {
@@ -366,10 +379,17 @@ export function createSynthPlayer(ctx, getState) {
     // totalPos() は負になる（呼び出し側でカウントイン表示に使う）。
     start(fromTotalPos = 0, { countInBars = 0 } = {}) {
       this.pauseNodes();
+      liveMode = true;
+      timeline = [];
+      loopCount = 0;
       const spBar = secPerBar();
-      const barFloat = fromTotalPos / spBar;
-      const barIdx = Math.floor(barFloat);
-      const phase = barFloat - barIdx;
+      const { bars, loopRange } = getState();
+      const barFloat = Math.max(0, fromTotalPos) / spBar;
+      const reqBar = Math.floor(barFloat);
+      const barIdx = loopStartBar(loopRange, reqBar, bars.length);
+      // A-B範囲外から始めたらA点の頭から（位相は引き継がない）
+      const phase = barIdx === ((reqBar % bars.length) + bars.length) % bars.length
+        ? barFloat - reqBar : 0;
       const clicks = countInClicks(countInBars);
       const countInSec = clicks.length ? (clicks[clicks.length - 1].beat + 1) * secPerBeat() : 0;
       const clickStart = ctx.currentTime + 0.06;
@@ -377,7 +397,8 @@ export function createSynthPlayer(ctx, getState) {
       const ctxStart = clickStart + countInSec;
       clock = { ctxStart, posStart: fromTotalPos, countInSec };
       scheduleBar(barIdx, ctxStart - phase * spBar);
-      nextBarIdx = barIdx + 1;
+      nextBarIdx = loopNextBar(loopRange, barIdx, bars.length);
+      if (nextBarIdx <= barIdx) loopCount = 1; // 1小節ループ等、次で即折り返し
       nextBarTime = ctxStart + (1 - phase) * spBar;
       timer = setInterval(tick, 25);
       tick();
@@ -391,10 +412,45 @@ export function createSynthPlayer(ctx, getState) {
     },
     // 停止して通算位置（秒）を返す。再開時にそのまま渡せる。
     pause() {
-      const pos = Math.max(0, this.totalPos()); // カウントイン中は頭に戻す
+      // カウントイン中は頭に戻す。通常は曲内位置（小節+位相）を秒で返す
+      // （A-Bループ中も再開位置が範囲内の小節を指す）。
+      let pos = Math.max(0, this.totalPos());
+      const info = this.positionInfo();
+      if (info) pos = (info.bar + info.phase) * secPerBar();
+      else if (clock?.countInSec > 0 && ctx.currentTime < clock.ctxStart) pos = 0;
       this.pauseNodes();
       clock = null;
       return pos;
+    },
+    // 現在の曲内小節・位相・ループ回数。カウントイン中は null。
+    positionInfo() {
+      if (!clock) return null;
+      if (clock.countInSec > 0 && ctx.currentTime < clock.ctxStart) return null;
+      const now = ctx.currentTime;
+      let cur = null;
+      for (const e of timeline) { if (e.start <= now) cur = e; else break; }
+      if (!cur) {
+        const first = timeline[0];
+        return first ? { bar: first.bar, phase: 0, loops: first.loops } : null;
+      }
+      // tickが止まっていた間（タブ非表示等）も位置が古くならないよう、
+      // 最後にスケジュールした小節から経過分をループ順序で外挿する。
+      const elapsed = Math.max(0, (now - cur.start) / cur.spBar);
+      let ahead = Math.floor(elapsed);
+      const phase = Math.min(0.999, elapsed - ahead);
+      let { bar, loops } = cur;
+      if (ahead > 0) {
+        const { bars, loopRange } = getState();
+        const range = normalizeLoopRange(loopRange, bars.length);
+        const cycle = range.enabled ? range.end - range.start + 1 : bars.length;
+        if (ahead >= cycle) { loops += Math.floor(ahead / cycle); ahead %= cycle; }
+        while (ahead-- > 0) {
+          const nb = loopNextBar(range, bar, bars.length);
+          if (nb <= bar) loops += 1;
+          bar = nb;
+        }
+      }
+      return { bar, loops, phase };
     },
     totalPos() {
       if (!clock) return 0;
@@ -406,11 +462,17 @@ export function createSynthPlayer(ctx, getState) {
     // OfflineAudioContext用: タイマーを使わず全小節を一括スケジュールする。
     // 呼び出し側が startRendering() する。戻り値は音楽部分の秒数。
     renderOffline(loops = 1) {
-      const { bars } = getState();
-      const totalBars = bars.length * Math.max(1, Math.min(4, Math.floor(loops) || 1));
+      liveMode = false;
+      const { bars, loopRange } = getState();
+      const range = normalizeLoopRange(loopRange, bars.length);
+      const seq = range.enabled
+        ? Array.from({ length: range.end - range.start + 1 }, (_, i) => range.start + i)
+        : bars.map((_, i) => i);
+      const lp = Math.max(1, Math.min(4, Math.floor(loops) || 1));
       const spBar = secPerBar();
-      for (let i = 0; i < totalBars; i++) scheduleBar(i, 0.05 + i * spBar);
-      return totalBars * spBar;
+      for (let l = 0; l < lp; l++)
+        seq.forEach((barIdx, i) => scheduleBar(barIdx, 0.05 + (l * seq.length + i) * spBar));
+      return seq.length * lp * spBar;
     },
     position() {
       const total = this.totalPos();

@@ -139,3 +139,37 @@ export function shiftMelodyForEdit(melody, op, pasteMelody = []) {
       return cur;
   }
 }
+
+// ---------- ノートのドラッグ移動・長さ変更（2026-12-20） ----------
+// 移動先に別のノートがある場合は動かさない（上書きで消さない）。
+export function moveMelodyNote(melody, from, to) {
+  const cur = normalizeMelody(melody);
+  const src = cur.find((n) => n.bar === from?.bar && n.step === from?.step && n.midi === from?.midi);
+  if (!src) return { melody: cur, moved: false };
+  const bar = Math.max(0, Math.floor(Number(to?.bar ?? src.bar)) || 0);
+  const step = clamp(Math.floor(Number(to?.step)) || 0, 0, 15);
+  const midi = clamp(Math.floor(Number(to?.midi)) || src.midi, MELODY_MIN_MIDI, MELODY_MAX_MIDI);
+  if (bar === src.bar && step === src.step && midi === src.midi)
+    return { melody: cur, moved: false };
+  const occupied = cur.some((n) => n !== src && n.bar === bar && n.step === step && n.midi === midi);
+  if (occupied) return { melody: cur, moved: false };
+  const lenSteps = Math.min(src.lenSteps, 16 - step);
+  return {
+    melody: normalizeMelody(cur.map((n) => (n === src ? { bar, step, midi, lenSteps } : n))),
+    moved: true,
+  };
+}
+// 長さ変更。要求ステップ数を 1/2/4/8 のうち収まる最大へ丸める（小節末でも切る）。
+export function resizeMelodyNote(melody, at, lenStepsWanted) {
+  const cur = normalizeMelody(melody);
+  const src = cur.find((n) => n.bar === at?.bar && n.step === at?.step && n.midi === at?.midi);
+  if (!src) return { melody: cur, resized: false, lenSteps: 0 };
+  const wanted = Math.max(1, Math.floor(Number(lenStepsWanted)) || 1);
+  const snapped = [...MELODY_LENGTHS].reverse().find((l) => l <= wanted) ?? 1;
+  const lenSteps = Math.min(snapped, 16 - src.step);
+  if (lenSteps === src.lenSteps) return { melody: cur, resized: false, lenSteps };
+  return {
+    melody: normalizeMelody(cur.map((n) => (n === src ? { ...n, lenSteps } : n))),
+    resized: true, lenSteps,
+  };
+}

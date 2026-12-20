@@ -17,7 +17,7 @@
 //    4. 読み込みの各段階と context.state を画面に大きく表示する。
 import { Player } from "walzerjs";
 import { makeSong, makeSongFromBars, BPM, BEATS_PER_BAR, CHART } from "./song-mu.js";
-import { analyzeChords, estimateBpm, parseChordText, detectAudioCodec } from "./analyze-mu.js";
+import { analyzeChords, estimateBpm, parseChordText, formatChordText, detectAudioCodec } from "./analyze-mu.js";
 import { analyzeBtc } from "./btc-mu.js";
 import { createSynthPlayer } from "./synth-mu.js";
 import { separateStems, STEM_NAMES, STEM_LABELS } from "./demucs-mu.js";
@@ -34,16 +34,19 @@ import {
   normalizeMixer, normalizeDrumPattern, toggleDrumStep,
   AUTOSAVE_KEY, buildAutosave, parseAutosave,
   defaultFx, normalizeFx, normalizeSwing, tapTempoBpm,
+  DRUM_PRESETS, drumPresetPattern,
+  PROJECTS_KEY, parseProjects, serializeProjects, upsertProject, deleteProject,
 } from "./daw-mu.js";
 import {
   ROLL_WINDOWS, midiName, isBlackKey,
   normalizeMelody, toggleMelodyNote, clearMelodyBar, melodyInBar,
-  copyMelodyRange, shiftMelodyForEdit,
+  copyMelodyRange, shiftMelodyForEdit, moveMelodyNote, resizeMelodyNote,
 } from "./melody-mu.js";
 import { ALBUMS, LIBRARY_SONGS } from "./library-mu.js";
 import {
   normalizeSections, setSection, sectionList, copySectionRange,
   shiftSectionsForEdit, wavRenderPlan,
+  normalizeLoopRange, loopRangeLength, loopNextBar,
 } from "./arrange-mu.js";
 
 const $ = (id) => document.getElementById(id);
@@ -91,15 +94,32 @@ let rangeSectionClipboard = [];
 let rollWindowLow = 60; // ピアノロール表示窓の下限（C4〜）
 let curFx = defaultFx();
 let curSwing = 0;
+let curLoopRange = { enabled: false, start: 0, end: 7 }; // A-Bループ（シンセ/WAVのみ）
+function currentStateForSave() {
+  return {
+    bars: curBars, bpm: curBpm, kui: curKui, kuiMode,
+    instrument: curInstrument, intensity: Number(slider.value),
+    exportBase: curExportBase, mixer: curMixer, drumPattern: curDrumPattern,
+    melody: curMelody, sections: curSections, fx: curFx, swing: curSwing,
+    loopRange: curLoopRange,
+  };
+}
+function syncLoopUi() {
+  curLoopRange = normalizeLoopRange(curLoopRange, curBars.length);
+  const en = $("loopEnabled"), a = $("loopStart"), b = $("loopEnd"), info = $("loopInfo");
+  if (!en) return;
+  en.checked = curLoopRange.enabled;
+  a.value = curLoopRange.start + 1;
+  b.value = curLoopRange.end + 1;
+  a.max = curBars.length; b.max = curBars.length;
+  if (info) info.textContent = curLoopRange.enabled
+    ? `${curLoopRange.start + 1}〜${curLoopRange.end + 1}小節目（${loopRangeLength(curLoopRange, curBars.length)}小節）を繰り返します`
+    : "OFF（曲全体をループ）";
+}
 // 自動保存: 編集・取り込み・設定変更のたびにlocalStorageへ（音声/ステムは含まない）
 function saveAutosave() {
   try {
-    localStorage.setItem(AUTOSAVE_KEY, buildAutosave({
-      bars: curBars, bpm: curBpm, kui: curKui, kuiMode,
-      instrument: curInstrument, intensity: Number(slider.value),
-      exportBase: curExportBase, mixer: curMixer, drumPattern: curDrumPattern,
-      melody: curMelody, sections: curSections, fx: curFx, swing: curSwing,
-    }));
+    localStorage.setItem(AUTOSAVE_KEY, buildAutosave(currentStateForSave()));
     const el = $("autosaveInfo");
     if (el) el.textContent = `自動保存済み（${new Date().toLocaleTimeString("ja-JP")}、${curBars.length}小節/BPM${curBpm}）。次回開いた時に復元します（音声・ステムは含みません）`;
   } catch { /* 保存不可（容量/プライベートモード等）でも作業は止めない */ }
@@ -257,7 +277,7 @@ async function startFallback(reason) {
       intensity: Number(slider.value), instrument: curInstrument,
       kuiFlags: effectiveKuiFlags(),
       mixer: curMixer, drumPattern: curDrumPattern,
-      melody: curMelody, fx: curFx, swing: curSwing,
+      melody: curMelody, fx: curFx, swing: curSwing, loopRange: curLoopRange,
       metronome: $("metronome")?.checked ?? false,
     }));
     synthPlayer.start(synthPausedTotal ?? 0,
@@ -577,7 +597,13 @@ function draw() {
       rafId = requestAnimationFrame(draw);
       return;
     }
-    drawAt(pos, true);
+    const info = synthPlayer.positionInfo();
+    if (info) {
+      drawAt((info.bar + info.phase) * secPerBar(), true, {
+        loops: info.loops,
+        nextBar: loopNextBar(curLoopRange, info.bar, curBars.length),
+      });
+    } else drawAt(pos, true);
     drawMeter(synthPlayer.analyser);
     rafId = requestAnimationFrame(draw);
     return;
@@ -619,7 +645,7 @@ function updatePatternVisibility(nowBar = -1) {
   chartWrapEl.classList.toggle("hideKui", !kuiHere);
   return kuiHere;
 }
-function drawAt(totalPos, wrap) {
+function drawAt(totalPos, wrap, opts = {}) {
   const n = curBars.length;
   const barFloat = totalPos / secPerBar();
   const absBar = Math.floor(barFloat);
@@ -630,14 +656,17 @@ function drawAt(totalPos, wrap) {
   const kui = kuiHere && barPhase >= KUI_AT - 1e-4;
   const inRange = wrap || absBar < n;
   const barIdx = wrap ? ((absBar % n) + n) % n : absBar;
-  const loops = wrap ? Math.floor(absBar / n) : 0;
+  const loops = opts.loops ?? (wrap ? Math.floor(absBar / n) : 0);
   const dispSec = wrap ? totalPos % loopSec() : totalPos;
 
   const counterText = inRange
     ? `小節 ${barIdx + 1} / ${n}　拍 ${beatIdx + 1}` +
       (kui ? ` <small>↪ 食い！次コード先取り中</small>` : "") +
       (wrap
-        ? ` <small>ループ ${loops + 1}回目 / ${dispSec.toFixed(1)}秒</small>`
+        ? ` <small>ループ ${loops + 1}回目 / ${dispSec.toFixed(1)}秒` +
+          (curLoopRange.enabled && fallbackMode === "synth"
+            ? ` / A-B ${curLoopRange.start + 1}〜${curLoopRange.end + 1}小節` : "") +
+          `</small>`
         : ` <small>元音源 ${dispSec.toFixed(1)}秒</small>`)
     : `小節 ${absBar + 1} / ${n}　拍 ${beatIdx + 1}` +
       ` <small>チャート範囲外（解析は${n}小節まで）/ 元音源 ${dispSec.toFixed(1)}秒</small>`;
@@ -647,7 +676,7 @@ function drawAt(totalPos, wrap) {
   }
 
   const nowBar = inRange ? barIdx : -1;
-  const nextIdx = wrap ? (barIdx + 1) % n : barIdx + 1;
+  const nextIdx = opts.nextBar ?? (wrap ? (barIdx + 1) % n : barIdx + 1);
   const kuiTarget = kui && inRange && nextIdx < n ? nextIdx : -1;
 
   if (nowBar !== lastDrawnBar) {
@@ -671,8 +700,8 @@ function drawAt(totalPos, wrap) {
   e.playhead.style.left = `${barPhase * 100}%`;
   e.kuiBanner.classList.toggle("flash", kui);
   const banner = kui
-    ? `↪ ここで食ってる！ ${curBars[(nowBar + 1) % n][0]} を先取り中`
-    : `↪ 4拍目末尾で食って ${curBars[(nowBar + 1) % n][0]} へ`;
+    ? `↪ ここで食ってる！ ${curBars[nextIdx % n][0]} を先取り中`
+    : `↪ 4拍目末尾で食って ${curBars[nextIdx % n][0]} へ`;
   if (e.kuiBanner.textContent !== banner) e.kuiBanner.textContent = banner;
   e.kuiZone.classList.toggle("on", kui);
   const inUra = beatFloat - beatIdx >= 0.5;
@@ -973,6 +1002,7 @@ async function doEdit(op, description) {
   if (op.type === "pasteBars") { selBar = op.index; selSlot = 0; }
   if (op.type === "deleteRange") { selBar = Math.min(op.start, curBars.length - 1); selSlot = 0; }
   if (op.type === "moveBar") { selBar = op.to; selSlot = 0; }
+  syncLoopUi(); // 小節数が変わったらA-B範囲を収める
   buildChart();
   refreshEditUi();
   setStatus(
@@ -1149,30 +1179,38 @@ $("autosaveClearBtn").addEventListener("click", () => {
 });
 renderMixer();
 renderDrumGrid();
+// 保存状態（自動保存／プロジェクト）の適用
+function applySavedState(saved) {
+  curBars = saved.bars; curBpm = saved.bpm; curKui = saved.kui;
+  kuiMode = saved.kuiMode; curInstrument = saved.instrument;
+  curExportBase = saved.exportBase;
+  curMixer = normalizeMixer(saved.mixer);
+  curDrumPattern = normalizeDrumPattern(saved.drumPattern);
+  curMelody = normalizeMelody(saved.melody, saved.bars.length);
+  curSections = normalizeSections(saved.sections, saved.bars.length);
+  curFx = normalizeFx(saved.fx);
+  curSwing = normalizeSwing(saved.swing);
+  curLoopRange = normalizeLoopRange(saved.loopRange, saved.bars.length);
+  syncFxSwingUi(); syncLoopUi();
+  isDefaultSong = false; selBar = 0; selSlot = 0;
+  editHistory.clear(); bassEstimateValid = false;
+  loaded = false; synthPausedTotal = null;
+  if (fallbackMode === "mp3") fallbackMode = null;
+  $("bpmInput").value = saved.bpm;
+  $("instrument").value = saved.instrument;
+  slider.value = saved.intensity;
+  ival.textContent = saved.intensity.toFixed(2);
+  document.querySelectorAll('input[name="kuiMode"]').forEach((radio) => {
+    radio.checked = radio.value === kuiMode;
+  });
+  buildChart(); refreshEditUi(); renderMixer(); renderDrumGrid();
+}
 // 自動保存の復元（壊れていたら捨てて通常起動）
 try {
   const savedText = localStorage.getItem(AUTOSAVE_KEY);
   if (savedText) {
     const saved = parseAutosave(savedText);
-    curBars = saved.bars; curBpm = saved.bpm; curKui = saved.kui;
-    kuiMode = saved.kuiMode; curInstrument = saved.instrument;
-    curExportBase = saved.exportBase;
-    curMixer = normalizeMixer(saved.mixer);
-    curDrumPattern = normalizeDrumPattern(saved.drumPattern);
-    curMelody = normalizeMelody(saved.melody, saved.bars.length);
-    curSections = normalizeSections(saved.sections, saved.bars.length);
-    curFx = normalizeFx(saved.fx);
-    curSwing = normalizeSwing(saved.swing);
-    syncFxSwingUi();
-    isDefaultSong = false; selBar = 0; selSlot = 0;
-    $("bpmInput").value = saved.bpm;
-    $("instrument").value = saved.instrument;
-    slider.value = saved.intensity;
-    ival.textContent = saved.intensity.toFixed(2);
-    document.querySelectorAll('input[name="kuiMode"]').forEach((radio) => {
-      radio.checked = radio.value === kuiMode;
-    });
-    buildChart(); refreshEditUi(); renderMixer(); renderDrumGrid();
+    applySavedState(saved);
     $("autosaveInfo").textContent =
       `自動保存を復元しました（${saved.savedAt ? new Date(saved.savedAt).toLocaleString("ja-JP") : "日時不明"}保存、${saved.bars.length}小節/BPM${saved.bpm}）。音声・ステムは含まれていません。`;
     setStatus(`自動保存を復元しました: ${saved.bars.length}小節 / BPM${saved.bpm}。「▶ 再生」で伴奏再生できます（元音源・ステムは再解析が必要です）。`);
@@ -1181,6 +1219,118 @@ try {
   try { localStorage.removeItem(AUTOSAVE_KEY); } catch {}
   console.warn("自動保存の復元に失敗、破棄しました:", err);
 }
+
+// ---------- A-Bループ／ドラムプリセット／プロジェクト（2026-12-20） ----------
+function readLoopUi() {
+  curLoopRange = normalizeLoopRange({
+    enabled: $("loopEnabled").checked,
+    start: Number($("loopStart").value) - 1,
+    end: Number($("loopEnd").value) - 1,
+  }, curBars.length);
+  syncLoopUi(); saveAutosave();
+  setStatus(curLoopRange.enabled
+    ? `A-Bループ: ${curLoopRange.start + 1}〜${curLoopRange.end + 1}小節目を繰り返します（簡易シンセ再生と伴奏WAV書き出しに反映。本物エンジン再生・事前描画mp3には未反映です）。再生中なら次の折り返しから効きます。`
+    : "A-BループをOFFにしました（曲全体をループします）。");
+}
+for (const id of ["loopEnabled", "loopStart", "loopEnd"])
+  $(id)?.addEventListener("change", readLoopUi);
+$("loopSetABtn")?.addEventListener("click", () => {
+  $("loopStart").value = selBar + 1;
+  if (Number($("loopEnd").value) < selBar + 1) $("loopEnd").value = selBar + 1;
+  $("loopEnabled").checked = true;
+  readLoopUi();
+});
+$("loopSetBBtn")?.addEventListener("click", () => {
+  $("loopEnd").value = selBar + 1;
+  if (Number($("loopStart").value) > selBar + 1) $("loopStart").value = selBar + 1;
+  $("loopEnabled").checked = true;
+  readLoopUi();
+});
+syncLoopUi();
+
+// ドラムプリセット（現在のパターンを上書きする）
+function renderDrumPresets() {
+  const wrap = $("drumPresets");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  for (const p of DRUM_PRESETS) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "editBtn";
+    btn.textContent = p.label;
+    btn.addEventListener("click", () => {
+      curDrumPattern = drumPresetPattern(p.id);
+      renderDrumGrid(); saveAutosave();
+      setStatus(`ドラムパターンを「${p.label}」にしました（前のパターンは上書き。簡易シンセの次の小節から・MIDIに反映。本物エンジン再生には未反映）。`);
+    });
+    wrap.appendChild(btn);
+  }
+}
+renderDrumPresets();
+
+// 名前付きプロジェクトスロット（このブラウザのlocalStorage、最大20件）
+function loadProjects() {
+  try { return parseProjects(localStorage.getItem(PROJECTS_KEY)); }
+  catch { return []; }
+}
+function renderProjects() {
+  const wrap = $("projectList");
+  if (!wrap) return;
+  const list = loadProjects();
+  wrap.innerHTML = "";
+  if (!list.length) {
+    wrap.textContent = "（まだありません）";
+    return;
+  }
+  for (const p of list) {
+    const row = document.createElement("span");
+    row.style.cssText = "display:inline-flex;gap:.3rem;align-items:center;margin:.15rem .4rem .15rem 0";
+    const label = document.createElement("span");
+    let meta = "";
+    try {
+      const d = parseAutosave(p.payload);
+      meta = `（${d.bars.length}小節/BPM${d.bpm}）`;
+    } catch {}
+    label.textContent = `${p.name}${meta}`;
+    const loadBtn = document.createElement("button");
+    loadBtn.type = "button"; loadBtn.className = "editBtn"; loadBtn.textContent = "読み込む";
+    loadBtn.addEventListener("click", async () => {
+      try {
+        if (playing) await pauseCurrent();
+        applySavedState(parseAutosave(p.payload));
+        clearOriginalAudio(); // プロジェクトに元音源は含まれない
+        saveAutosave();
+        setStatus(`プロジェクト「${p.name}」を読み込みました（${curBars.length}小節 / BPM${curBpm}）。音声・ステムは含まれていません。「▶ 再生」で伴奏再生できます。`);
+      } catch (err) {
+        setStatus(`✕ プロジェクトを読み込めませんでした: ${err?.message ?? err}`, "error");
+      }
+    });
+    const delBtn = document.createElement("button");
+    delBtn.type = "button"; delBtn.className = "editBtn"; delBtn.textContent = "削除";
+    delBtn.addEventListener("click", () => {
+      try {
+        localStorage.setItem(PROJECTS_KEY,
+          serializeProjects(deleteProject(loadProjects(), p.name)));
+      } catch {}
+      renderProjects();
+      setStatus(`プロジェクト「${p.name}」を削除しました。`);
+    });
+    row.append(label, loadBtn, delBtn);
+    wrap.appendChild(row);
+  }
+}
+$("projectSaveBtn")?.addEventListener("click", () => {
+  const name = $("projectName").value.trim() || curExportBase;
+  try {
+    const list = upsertProject(loadProjects(), name, buildAutosave(currentStateForSave()));
+    localStorage.setItem(PROJECTS_KEY, serializeProjects(list));
+    renderProjects();
+    setStatus(`プロジェクト「${name}」を保存しました（${curBars.length}小節 / BPM${curBpm}、全${list.length}件。同名は上書き、音声・ステムは含みません）。`);
+  } catch (err) {
+    setStatus(`✕ プロジェクトを保存できませんでした: ${err?.message ?? err}（ブラウザの保存容量不足の可能性もあります）`, "error");
+  }
+});
+renderProjects();
 
 // ---------- ピアノロール／エフェクト／スウィング／タップ（2026-12-18） ----------
 function syncFxSwingUi() {
@@ -1207,6 +1357,7 @@ function previewNote(midi) {
     osc.start(t); osc.stop(t + 0.5);
   } catch { /* 鳴らせなくても編集は続ける */ }
 }
+let suppressRollClickUntil = 0;
 function renderRoll() {
   const grid = $("rollGrid");
   if (!grid) return;
@@ -1233,8 +1384,51 @@ function renderRoll() {
         + (step % 4 === 0 ? " beatHead" : "")
         + (head ? " on" : tail ? " tail" : "");
       btn.textContent = step % 4 === 0 ? String(step / 4 + 1) : "・";
-      btn.title = `${midiName(midi)} ${Math.floor(step / 4) + 1}拍目${step % 4 ? `+${step % 4}/4` : ""}`;
+      btn.title = `${midiName(midi)} ${Math.floor(step / 4) + 1}拍目${step % 4 ? `+${step % 4}/4` : ""}`
+        + (head ? "（ドラッグで移動 / Shift+ドラッグで長さ変更）" : "");
+      btn.dataset.step = String(step);
+      btn.dataset.midi = String(midi);
+      if (head) btn.addEventListener("pointerdown", (e) => {
+        // ドラッグ移動（Shift併用で長さ変更）。離した位置のセルで確定する。
+        const from = { bar, step, midi };
+        let hover = null;
+        btn.setPointerCapture?.(e.pointerId);
+        const onMove = (ev) => {
+          const el = document.elementFromPoint(ev.clientX, ev.clientY)
+            ?.closest?.("[data-step][data-midi]");
+          hover = el ? { step: Number(el.dataset.step), midi: Number(el.dataset.midi) } : null;
+        };
+        const onUp = (ev) => {
+          btn.removeEventListener("pointermove", onMove);
+          btn.removeEventListener("pointerup", onUp);
+          if (!hover || (hover.step === step && hover.midi === midi)) return;
+          suppressRollClickUntil = Date.now() + 400; // 直後のclickで消さない
+          if (ev.shiftKey) {
+            const r = resizeMelodyNote(curMelody, from, hover.step - step + 1);
+            if (!r.resized) return;
+            editHistory.push(snapshotForHistory());
+            curMelody = r.melody;
+            renderRoll(); refreshEditUi(); saveAutosave();
+            setStatus(`メロディ: ${bar + 1}小節目 ${midiName(midi)} の長さを${r.lenSteps}ステップにしました。Undo可。`);
+          } else {
+            const r = moveMelodyNote(curMelody, from, { bar, step: hover.step, midi: hover.midi });
+            if (!r.moved) {
+              setStatus("メロディ: 移動先に別のノートがあるため動かしませんでした。");
+              return;
+            }
+            editHistory.push(snapshotForHistory());
+            curMelody = r.melody;
+            isDefaultSong = false;
+            previewNote(hover.midi);
+            renderRoll(); refreshEditUi(); saveAutosave();
+            setStatus(`メロディ: ${bar + 1}小節目のノートを ${midiName(hover.midi)} へ移動しました。Undo可。`);
+          }
+        };
+        btn.addEventListener("pointermove", onMove);
+        btn.addEventListener("pointerup", onUp);
+      });
       btn.addEventListener("click", () => {
+        if (Date.now() < suppressRollClickUntil) return;
         const len = Number($("rollLength").value) || 2;
         editHistory.push(snapshotForHistory());
         const r = toggleMelodyNote(curMelody, bar, step, midi, len);
@@ -1584,16 +1778,17 @@ $("exportWavBtn").addEventListener("click", async () => {
   const btn = $("exportWavBtn");
   try {
     const loops = Number($("wavLoops").value) || 1;
-    const plan = wavRenderPlan({ barCount: curBars.length, bpm: curBpm, loops });
+    const wavBars = loopRangeLength(curLoopRange, curBars.length);
+    const plan = wavRenderPlan({ barCount: wavBars, bpm: curBpm, loops });
     btn.disabled = true;
-    setStatus(`伴奏WAVを描画中…（${curBars.length}小節×${loops}ループ / BPM${curBpm} / 約${plan.durationSec.toFixed(1)}秒 / 約${(plan.approxBytes / 1048576).toFixed(1)}MB）`);
+    setStatus(`伴奏WAVを描画中…（${curLoopRange.enabled ? `A-B ${curLoopRange.start + 1}〜${curLoopRange.end + 1}小節目の` : ""}${wavBars}小節×${loops}ループ / BPM${curBpm} / 約${plan.durationSec.toFixed(1)}秒 / 約${(plan.approxBytes / 1048576).toFixed(1)}MB）`);
     const offline = new OfflineAudioContext(2, plan.frames, 44100);
     const renderer = createSynthPlayer(offline, () => ({
       bars: curBars, bpm: curBpm,
       intensity: Number(slider.value), instrument: curInstrument,
       kuiFlags: effectiveKuiFlags(),
       mixer: curMixer, drumPattern: curDrumPattern,
-      melody: curMelody, fx: curFx, swing: curSwing,
+      melody: curMelody, fx: curFx, swing: curSwing, loopRange: curLoopRange,
       metronome: false, // クリックは書き出さない
     }));
     renderer.renderOffline(plan.loops);
@@ -1604,13 +1799,38 @@ $("exportWavBtn").addEventListener("click", async () => {
     downloadBytes(bytes, filename, "audio/wav");
     setStatus(
       `伴奏WAVを保存しました: ${filename}\n`
-      + `${curBars.length}小節×${loops}ループ / BPM${curBpm} / ${plan.durationSec.toFixed(1)}秒（末尾2秒は残響）\n`
+      + `${curLoopRange.enabled ? `A-B ${curLoopRange.start + 1}〜${curLoopRange.end + 1}小節目の` : ""}${wavBars}小節×${loops}ループ / BPM${curBpm} / ${plan.durationSec.toFixed(1)}秒（末尾2秒は残響）\n`
       + "音は簡易シンセです（本物エンジンの音ではありません）。ミキサー・エフェクト・スウィング・メロディ・食い設定は反映済みです。");
   } catch (err) {
     setStatus(`✕ 伴奏WAV書き出しに失敗しました: ${err?.message ?? err}`, "error");
   } finally {
     btn.disabled = false;
   }
+});
+function chordTextForExport() {
+  return formatChordText(curBars, { bpm: curBpm, sections: curSections });
+}
+function chordTextNote() {
+  const hasNc = curBars.some((b) => b.some((c) => /^n\.?c\.?$/i.test(c)));
+  return hasNc
+    ? "※N.C.（休符）小節はテキスト再取り込みでは拾えず消えます。"
+    : "テキスト取り込み欄に貼ればそのまま読み戻せます。";
+}
+$("exportTextCopyBtn")?.addEventListener("click", async () => {
+  const text = chordTextForExport();
+  try {
+    await navigator.clipboard.writeText(text);
+    setStatus(`コード進行テキストをコピーしました（${curBars.length}小節 / BPM${curBpm}）。${chordTextNote()}`);
+  } catch {
+    const ta = $("chordText");
+    if (ta) { ta.value = text; ta.focus(); ta.select(); }
+    setStatus(`クリップボードへコピーできなかったため、テキスト取り込み欄に入れました（選択中なのでCtrl+Cでコピーできます）。${chordTextNote()}`);
+  }
+});
+$("exportTextBtn")?.addEventListener("click", () => {
+  const filename = `${exportFileBase()}_chords-mu.txt`;
+  downloadBytes(chordTextForExport(), filename, "text/plain;charset=utf-8");
+  setStatus(`コード進行テキストを保存しました: ${filename}（${curBars.length}小節 / BPM${curBpm}）。${chordTextNote()}`);
 });
 $("exportWalzerBtn").addEventListener("click", () => {
   try {
@@ -1619,6 +1839,7 @@ $("exportWalzerBtn").addEventListener("click", () => {
       instrument: curInstrument, title: exportFileBase(),
       mixer: curMixer, drumPattern: curDrumPattern,
       melody: curMelody, fx: curFx, swing: curSwing, sections: curSections,
+      loopRange: curLoopRange,
     });
     const filename = `${exportFileBase()}_walzer-mu.json`;
     downloadBytes(serializeWalzerData(data), filename, "application/json");
@@ -1656,6 +1877,8 @@ $("importWalzerFile").addEventListener("change", async (e) => {
       curSections = normalizeSections(parsed.sections ?? [], curBars.length);
       if (parsed.fx) curFx = parsed.fx;
       curSwing = normalizeSwing(parsed.swing);
+      if (parsed.loopRange) curLoopRange = parsed.loopRange;
+      syncLoopUi();
       renderMixer(); renderDrumGrid(); syncFxSwingUi(); refreshEditUi();
       loaded = false;
       saveAutosave();
@@ -1675,6 +1898,8 @@ async function setSong(bars, bpm, info, kui = null) {
   curBars = bars; curBpm = bpm; isDefaultSong = false; curKui = kui;
   curMelody = []; // 新しい曲に前のメロディを残さない（Walzer読み込み時は後で復元）
   curSections = normalizeSections([], bars.length);
+  curLoopRange = { enabled: false, start: 0, end: bars.length - 1 };
+  syncLoopUi();
   editHistory.clear(); selBar = 0; selSlot = 0; bassEstimateValid = true;
   $("bpmInput").value = bpm;
   $("songInfo").textContent = info;
@@ -1751,7 +1976,8 @@ $("bpmInput").addEventListener("change", () => {
   const newBpm = Number($("bpmInput").value) || 112;
   // シンセ再生中は小節位置を保ったまま新しいBPMで再開
   if (fallbackMode === "synth" && synthPlayer && playing) {
-    const barFloat = synthPlayer.totalPos() / secPerBar();
+    const info = synthPlayer.positionInfo();
+    const barFloat = info ? info.bar + info.phase : synthPlayer.totalPos() / secPerBar();
     curBpm = newBpm;
     synthPlayer.start(barFloat * secPerBar());
   } else {

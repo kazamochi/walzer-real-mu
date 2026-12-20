@@ -238,3 +238,21 @@ export function parseChordText(text) {
   }
   return bars;
 }
+
+// コード進行をテキスト書き出し（2026-12-20）。parseChordText で読み戻せる
+// 形式（| Am7 Dm7 | ... |、4小節ごと改行、セクションは # [名前] 行）。
+// 注意: N.C.（休符）小節は読み戻し側が拾えないため、再取り込みでは消える。
+export function formatChordText(bars, { bpm = null, sections = null } = {}) {
+  const list = (Array.isArray(bars) ? bars : []).filter((b) => Array.isArray(b) && b.length);
+  const lines = [`# Walzer chord chart${bpm ? ` BPM=${Math.round(bpm)}` : ""} bars=${list.length}`];
+  let row = [];
+  const flush = () => { if (row.length) { lines.push(row.join(" ")); row = []; } };
+  list.forEach((bar, i) => {
+    const label = sections?.[i] ? String(sections[i]).replace(/[\[\]\n\r]/g, "").trim() : "";
+    if (label) { flush(); lines.push(`# [${label}]`); }
+    row.push(`| ${bar.join(" ")} |`);
+    if (row.length >= 4) flush();
+  });
+  flush();
+  return lines.join("\n") + "\n";
+}
