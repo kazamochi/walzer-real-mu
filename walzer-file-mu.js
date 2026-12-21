@@ -18,7 +18,7 @@
 
 import { normalizeMixer, normalizeDrumPattern, normalizeFx, normalizeSwing } from "./daw-mu.js";
 import { normalizeMelody } from "./melody-mu.js";
-import { normalizeSections, normalizeLoopRange } from "./arrange-mu.js";
+import { normalizeSections, normalizeLoopRange, normalizeTempoMap } from "./arrange-mu.js";
 
 export const WALZER_FORMAT = "walzer-mu";
 export const WALZER_VERSION = 1;
@@ -31,6 +31,7 @@ export function buildWalzerData({
   bars, bpm, kui = null, kuiMode = "detected",
   instrument = "keys", title = "", mixer = null, drumPattern = null,
   melody = null, fx = null, swing = 0, sections = null, loopRange = null,
+  tempoMap = null, voicing = "close",
 }) {
   return {
     format: WALZER_FORMAT,
@@ -58,6 +59,8 @@ export function buildWalzerData({
     fx: fx ? normalizeFx(fx) : null,
     swing: normalizeSwing(swing),
     loopRange: loopRange ? normalizeLoopRange(loopRange, bars.length) : null,
+    tempoMap: tempoMap ? normalizeTempoMap(tempoMap, bars.length) : null,
+    voicing: ["close", "open", "low"].includes(voicing) ? voicing : "close",
     exportedAt: new Date().toISOString(),
   };
 }
@@ -131,5 +134,7 @@ export function parseWalzerData(input) {
     fx: data.fx ? normalizeFx(data.fx) : null,
     swing: normalizeSwing(data.swing),
     loopRange: data.loopRange ? normalizeLoopRange(data.loopRange, bars.length) : null,
+    tempoMap: Array.isArray(data.tempoMap) ? normalizeTempoMap(data.tempoMap, bars.length) : null,
+    voicing: ["close", "open", "low"].includes(data.voicing) ? data.voicing : "close",
   };
 }

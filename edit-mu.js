@@ -180,6 +180,25 @@ export function applyEdit(state, op) {
       clearKuiAround(a);
       return next;
     }
+    case "swapChords": {
+      // コード同士をドラッグで入れ替える（2026-12-21）。
+      // 1コード小節のslot=1（3拍目、表示だけの複製）は実体化してから替える。
+      checkBar(op.fromBar); checkBar(op.toBar);
+      const materialize = (barIdx, slot) => {
+        const bar = next.bars[barIdx];
+        if (slot === 1 && bar.length === 1) next.bars[barIdx] = [bar[0], bar[0]];
+        if (!Number.isInteger(slot) || slot < 0 || slot >= next.bars[barIdx].length)
+          throw new Error(`コード位置が範囲外です: ${slot}`);
+      };
+      materialize(op.fromBar, op.fromSlot);
+      materialize(op.toBar, op.toSlot);
+      const a = next.bars[op.fromBar][op.fromSlot];
+      next.bars[op.fromBar][op.fromSlot] = next.bars[op.toBar][op.toSlot];
+      next.bars[op.toBar][op.toSlot] = a;
+      clearKuiAround(op.fromBar);
+      clearKuiAround(op.toBar);
+      return next;
+    }
     case "moveBar": {
       // 小節を並べ替える（ドラッグ移動／←→ボタン）。境界の食い判別は
       // 並びが変わるため全て無効化する（嘘の判別を残さない）。

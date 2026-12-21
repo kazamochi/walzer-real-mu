@@ -12,7 +12,10 @@
 
 import { drumPatternEvents, normalizeMixer, mixerGain, normalizeFx, normalizeSwing } from "./daw-mu.js";
 import { melodyEvents } from "./melody-mu.js";
-import { countInClicks, normalizeLoopRange, loopNextBar, loopStartBar } from "./arrange-mu.js";
+import {
+  countInClicks, normalizeLoopRange, loopNextBar, loopStartBar,
+  normalizeTempoMap, bpmForBar, secPerBarAt, barStartSecs, posToBarPhase, barPhaseToPos,
+} from "./arrange-mu.js";
 
 const ROOT_PC = {
   C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5,
@@ -69,14 +72,35 @@ export function parseChordName(name) {
 
 const midiToFreq = (midi) => 440 * Math.pow(2, (midi - 69) / 12);
 
+// ボイシング（2026-12-21）: close=従来 / open=2番目の音を1オクターブ上げて
+// 広げる / low=全体を1オクターブ下げて低音寄せ。簡易シンセとMIDIに反映
+// （本物エンジン再生には未反映）。
+export const VOICINGS = [
+  ["close", "クローズ（従来）"],
+  ["open", "オープン（広げる）"],
+  ["low", "低音寄せ"],
+];
+export const normalizeVoicing = (v) =>
+  (VOICINGS.some(([id]) => id === v) ? v : "close");
+
 // コード名 → 鳴らすMIDIノート配列（ルートを55〜66付近に置く）
-export function chordMidis(name) {
+export function chordMidis(name, voicing = "close") {
   const p = parseChordName(name);
   if (!p) return [];
   let rootMidi = 55 + ((p.rootPc - 7 + 12) % 12); // G3=55 を下限に
   const maxIv = Math.max(...p.intervals);
   if (rootMidi + maxIv > 79) rootMidi -= 12;
-  return p.intervals.map((iv) => rootMidi + iv);
+  let notes = p.intervals.map((iv) => rootMidi + iv);
+  const v = normalizeVoicing(voicing);
+  if (v === "low") notes = notes.map((m) => m - 12);
+  else if (v === "open" && notes.length >= 3) {
+    notes = [...notes];
+    notes[1] += 12;
+    notes.sort((a, b) => a - b);
+    // 上がりすぎたら全体を下げる（79を超えない）
+    if (notes[notes.length - 1] > 84) notes = notes.map((m) => m - 12);
+  }
+  return [...new Set(notes)];
 }
 
 // コード名 → ベースのMIDIノート（分数コードは分母音）。休符は null。
@@ -217,9 +241,19 @@ export function createSynthPlayer(ctx, getState) {
   let liveMode = false;
   const active = new Set();
 
-  const secPerBeat = () => 60 / getState().bpm;
-  const secPerBar = () => secPerBeat() * 4;
-  const loopSec = () => secPerBar() * getState().bars.length;
+  // テンポマップ: 小節ごとのBPM上書き（getState().tempoMap、null可）
+  const tempoMap = () => normalizeTempoMap(getState().tempoMap, getState().bars.length);
+  const bpmAt = (barIdx) => {
+    const n = getState().bars.length;
+    return bpmForBar(tempoMap(), ((barIdx % n) + n) % n, getState().bpm);
+  };
+  const secPerBeat = (barIdx = null) =>
+    60 / (barIdx == null ? getState().bpm : bpmAt(barIdx));
+  const secPerBar = (barIdx = null) => barIdx == null
+    ? secPerBeat() * 4
+    : secPerBarAt(tempoMap(), ((barIdx % getState().bars.length) + getState().bars.length)
+        % getState().bars.length, getState().bpm);
+  const loopSec = () => barStartSecs(tempoMap(), getState().bpm, getState().bars.length).totalSec;
 
   function track(node) {
     active.add(node);
@@ -237,7 +271,7 @@ export function createSynthPlayer(ctx, getState) {
   }
 
   function chordVoice(chord, t, durSec, peak, trackId = "chord") {
-    const midis = chordMidis(chord);
+    const midis = chordMidis(chord, getState().voicing);
     if (!midis.length) return;
     const { instrument } = getState();
     const wave = INSTRUMENT_WAVE[instrument] ?? "triangle";
@@ -273,12 +307,12 @@ export function createSynthPlayer(ctx, getState) {
     track(osc);
   }
 
-  function kick(t) {
+  function kick(t, accent = false) {
     const osc = ctx.createOscillator();
     osc.type = "sine";
     osc.frequency.setValueAtTime(120, t);
     osc.frequency.exponentialRampToValueAtTime(45, t + 0.11);
-    osc.connect(envGain(t, 0.55, 0.14, 0.003, 0.1, "drums"));
+    osc.connect(envGain(t, accent ? 0.72 : 0.55, 0.14, 0.003, 0.1, "drums"));
     osc.start(t);
     osc.stop(t + 0.2);
     track(osc);
@@ -321,9 +355,9 @@ export function createSynthPlayer(ctx, getState) {
   function scheduleBar(barIdx, barStartTime) {
     const { bars, intensity, kuiFlags, drumPattern, melody, swing, metronome, loopRange } = getState();
     if (liveMode) timeline.push({ bar: ((barIdx % bars.length) + bars.length) % bars.length,
-      start: barStartTime, spBar: secPerBar(), loops: loopCount });
+      start: barStartTime, spBar: secPerBar(barIdx), loops: loopCount });
     if (metronome) {
-      const spb0 = secPerBeat();
+      const spb0 = secPerBeat(barIdx);
       for (let beat = 0; beat < 4; beat++) {
         const t = barStartTime + beat * spb0;
         if (t >= ctx.currentTime + 0.005) clickVoice(t, beat === 0);
@@ -332,7 +366,7 @@ export function createSynthPlayer(ctx, getState) {
     applyMixer();
     applyFx();
     const kui = kuiFlags ? !!kuiFlags[((barIdx % bars.length) + bars.length) % bars.length] : true;
-    const spb = secPerBeat();
+    const spb = secPerBeat(barIdx); // テンポマップ: この小節のBPMで刻む
     const now = ctx.currentTime;
     const nextIdx = loopNextBar(loopRange, ((barIdx % bars.length) + bars.length) % bars.length, bars.length);
     for (const e of barEvents(bars, barIdx, kui, drumPattern, swing, nextIdx)) {
@@ -341,9 +375,10 @@ export function createSynthPlayer(ctx, getState) {
       const dur = Math.max(e.durBeats * spb, 0.06);
       if (e.type === "chord") chordVoice(e.chord, t, dur, 0.11);
       else if (e.type === "bass") bassVoice(e.chord, t, dur);
-      else if (e.type === "kick") kick(t);
-      else if (e.type === "snare") { noise(t, 0.13, 0.28, "bandpass", 1900); }
-      else if (e.type === "hat") noise(t, e.open ? 0.18 : 0.045, e.open ? 0.1 : 0.07, "highpass", 7500);
+      else if (e.type === "kick") kick(t, e.accent);
+      else if (e.type === "snare") { noise(t, 0.13, e.accent ? 0.38 : 0.28, "bandpass", 1900); }
+      else if (e.type === "hat") noise(t, e.open ? 0.18 : 0.045,
+        (e.open ? 0.1 : 0.07) * (e.accent ? 1.5 : 1), "highpass", 7500);
       else if (e.type === "stab" && intensity >= 0.5) chordVoice(e.chord, t, dur, 0.06, "stab");
     }
     // メロディ（ピアノロールで置いたノート。ループ内小節に一致する分だけ）
@@ -363,8 +398,8 @@ export function createSynthPlayer(ctx, getState) {
       const { bars, loopRange } = getState();
       const nb = loopNextBar(loopRange, nextBarIdx, bars.length);
       if (nb <= nextBarIdx) loopCount += 1; // 折り返し（全体ループ／A-Bとも）
+      nextBarTime += secPerBar(nextBarIdx); // いま鳴らした小節の長さ
       nextBarIdx = nb;
-      nextBarTime += secPerBar();
     }
     // 古いタイムラインを捨てる（現在小節の1つ前まで残す）
     const now = ctx.currentTime;
@@ -382,18 +417,20 @@ export function createSynthPlayer(ctx, getState) {
       liveMode = true;
       timeline = [];
       loopCount = 0;
-      const spBar = secPerBar();
       const { bars, loopRange } = getState();
-      const barFloat = Math.max(0, fromTotalPos) / spBar;
-      const reqBar = Math.floor(barFloat);
-      const barIdx = loopStartBar(loopRange, reqBar, bars.length);
+      // テンポマップ込みで秒→小節/位相へ（通算秒は曲内へ折り返す）
+      const total = loopSec();
+      const within = total > 0 ? Math.max(0, fromTotalPos) % total : 0;
+      const req = posToBarPhase(tempoMap(), getState().bpm, bars.length, within);
+      const barIdx = loopStartBar(loopRange, req.bar, bars.length);
       // A-B範囲外から始めたらA点の頭から（位相は引き継がない）
-      const phase = barIdx === ((reqBar % bars.length) + bars.length) % bars.length
-        ? barFloat - reqBar : 0;
+      const phase = barIdx === req.bar ? req.phase : 0;
+      const spBar = secPerBar(barIdx);
       const clicks = countInClicks(countInBars);
-      const countInSec = clicks.length ? (clicks[clicks.length - 1].beat + 1) * secPerBeat() : 0;
+      const countInSec = clicks.length
+        ? (clicks[clicks.length - 1].beat + 1) * secPerBeat(barIdx) : 0;
       const clickStart = ctx.currentTime + 0.06;
-      for (const c of clicks) clickVoice(clickStart + c.beat * secPerBeat(), c.accent);
+      for (const c of clicks) clickVoice(clickStart + c.beat * secPerBeat(barIdx), c.accent);
       const ctxStart = clickStart + countInSec;
       clock = { ctxStart, posStart: fromTotalPos, countInSec };
       scheduleBar(barIdx, ctxStart - phase * spBar);
@@ -416,7 +453,8 @@ export function createSynthPlayer(ctx, getState) {
       // （A-Bループ中も再開位置が範囲内の小節を指す）。
       let pos = Math.max(0, this.totalPos());
       const info = this.positionInfo();
-      if (info) pos = (info.bar + info.phase) * secPerBar();
+      if (info) pos = barPhaseToPos(tempoMap(), getState().bpm,
+        getState().bars.length, info.bar, info.phase);
       else if (clock?.countInSec > 0 && ctx.currentTime < clock.ctxStart) pos = 0;
       this.pauseNodes();
       clock = null;
@@ -435,21 +473,29 @@ export function createSynthPlayer(ctx, getState) {
       }
       // tickが止まっていた間（タブ非表示等）も位置が古くならないよう、
       // 最後にスケジュールした小節から経過分をループ順序で外挿する。
-      const elapsed = Math.max(0, (now - cur.start) / cur.spBar);
-      let ahead = Math.floor(elapsed);
-      const phase = Math.min(0.999, elapsed - ahead);
+      // 小節ごとに長さが違う（テンポマップ）ので秒で歩く。
+      let remain = Math.max(0, now - cur.start);
       let { bar, loops } = cur;
-      if (ahead > 0) {
-        const { bars, loopRange } = getState();
-        const range = normalizeLoopRange(loopRange, bars.length);
-        const cycle = range.enabled ? range.end - range.start + 1 : bars.length;
-        if (ahead >= cycle) { loops += Math.floor(ahead / cycle); ahead %= cycle; }
-        while (ahead-- > 0) {
-          const nb = loopNextBar(range, bar, bars.length);
-          if (nb <= bar) loops += 1;
-          bar = nb;
+      const { bars, loopRange } = getState();
+      const range = normalizeLoopRange(loopRange, bars.length);
+      const seq = range.enabled
+        ? Array.from({ length: range.end - range.start + 1 }, (_, i) => range.start + i)
+        : bars.map((_, i) => i);
+      const cycleSec = seq.reduce((s, b) => s + secPerBar(b), 0);
+      if (cycleSec > 0 && remain >= cycleSec) {
+        // ただし現在小節が範囲外の時は周期の起点がずれるため、まず範囲内へ入れる
+        if (seq.includes(bar)) {
+          const skip = Math.floor(remain / cycleSec);
+          loops += skip; remain -= skip * cycleSec;
         }
       }
+      while (remain >= secPerBar(bar)) {
+        remain -= secPerBar(bar);
+        const nb = loopNextBar(range, bar, bars.length);
+        if (nb <= bar) loops += 1;
+        bar = nb;
+      }
+      const phase = Math.min(0.999, remain / secPerBar(bar));
       return { bar, loops, phase };
     },
     totalPos() {
@@ -469,10 +515,10 @@ export function createSynthPlayer(ctx, getState) {
         ? Array.from({ length: range.end - range.start + 1 }, (_, i) => range.start + i)
         : bars.map((_, i) => i);
       const lp = Math.max(1, Math.min(4, Math.floor(loops) || 1));
-      const spBar = secPerBar();
+      let t = 0.05;
       for (let l = 0; l < lp; l++)
-        seq.forEach((barIdx, i) => scheduleBar(barIdx, 0.05 + (l * seq.length + i) * spBar));
-      return seq.length * lp * spBar;
+        for (const barIdx of seq) { scheduleBar(barIdx, t); t += secPerBar(barIdx); }
+      return t - 0.05;
     },
     position() {
       const total = this.totalPos();

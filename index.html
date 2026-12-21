@@ -164,6 +164,12 @@
   .drumStep.beatHead{border-color:#4f7cff88;color:#aab3c5}
   .drumStep.on{background:#4f7cff;color:#fff}
   .drumStep.on.snareStep{background:#b58900}
+  .drumStep.accent{background:#f85149;color:#fff;border-color:#ffb4ae;font-weight:800}
+  .tempoBadge{display:inline-block;background:#8957e5;color:#fff;font-weight:800;
+    font-size:.78rem;border-radius:.3rem;padding:.12rem .55rem;margin:0 0 .35rem .4rem}
+  .chord.dragOverChord{border-color:#2ea043;box-shadow:0 0 0 3px #2ea04388}
+  .rollCell.barHead{border-left:3px solid #f0c75e88}
+  .rollCell.selBarCell{background:#26304a}
   #dawBox .editRow{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .8rem;margin-top:.6rem}
   #dawBox .editBtn{font-size:.95rem;padding:.55rem 1rem;background:#333a4a;color:#e8eaf0}
   #dawBox input[type=number]{width:5rem;padding:.4rem}
@@ -291,7 +297,7 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <section id="editBox" style="background:#1a1f2b;border:1px solid #b58900;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
 <h2 style="font-size:1.05rem;margin:.1rem 0 .4rem">編集（コードを直す・小節をいじる）</h2>
 <p style="font-size:.9rem">小節カードの<strong>コードをクリック</strong>すると選択され、ここでルート・種類・ベース音を変えられます（半小節ごと。1コードだけの小節は後半を変えると2コードになります）。
-小節の追加・複製・削除は各カード右上のボタンか、下のボタンでできます。編集は伴奏再生・MIDI・Walzer形式書き出しにそのまま反映されます。
+小節の追加・複製・削除は各カード右上のボタンか、下のボタンでできます。<strong>コードを別のコードへドラッグすると入れ替え</strong>できます（Undo可）。編集は伴奏再生・MIDI・Walzer形式書き出しにそのまま反映されます。
 編集した小節まわりの食い判別は、原曲の判別でなくなるため消えます。小節数を変えると元音源・ステムとの位置対応はずれます。</p>
 <div class="editRow">
 <span id="editSelected">選択中: –</span>
@@ -327,7 +333,7 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 移調・範囲コピペは進行そのものを変えるので、どの再生でも反映されます。</p>
 <h3 style="font-size:.95rem;margin:.8rem 0 .2rem">トラック別ミキサー（音量・パン・ミュート/ソロ）</h3>
 <div id="mixerRows"></div>
-<h3 style="font-size:.95rem;margin:.9rem 0 .2rem">ドラムパターン編集（16ステップ、クリックでON/OFF。2・4拍目のスネア＝裏打ち）</h3>
+<h3 style="font-size:.95rem;margin:.9rem 0 .2rem">ドラムパターン編集（16ステップ、クリックで OFF→ON→<strong>アクセント（赤・強く鳴る）</strong>→OFF。2・4拍目のスネア＝裏打ち）</h3>
 <div id="drumGrid" class="drumGrid"></div>
 <div class="editRow">
 <strong>プリセット:</strong>
@@ -364,6 +370,23 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <small style="color:#aab3c5">簡易シンセ再生と伴奏WAV書き出しに反映（本物エンジン再生・事前描画mp3には未反映）。範囲末尾の食いはA点のコードを先取りします</small>
 </div>
 <div class="editRow">
+<strong>テンポマップ:</strong>
+<label style="margin:0">選択小節のBPM <input id="barTempoInput" type="number" min="40" max="240" placeholder="基本BPM"></label>
+<button id="barTempoSetBtn" type="button" class="editBtn">この小節だけ変える</button>
+<button id="barTempoClearBtn" type="button" class="editBtn">基本BPMに戻す</button>
+<span id="tempoInfo" style="color:#aab3c5;font-size:.9rem"></span>
+<small style="color:#aab3c5">小節ごとに速さを変えられます（紫バッジ表示）。<strong>簡易シンセ再生・MIDI・伴奏WAV</strong>に反映。本物エンジン再生・事前描画mp3・元音源同期には未反映です</small>
+</div>
+<div class="editRow">
+<strong>コードのボイシング:</strong>
+<label style="margin:0"><select id="voicingSelect" style="padding:.45rem">
+<option value="close">クローズ（従来）</option>
+<option value="open">オープン（広げる）</option>
+<option value="low">低音寄せ</option>
+</select></label>
+<small style="color:#aab3c5">コードの積み方を変えます。簡易シンセ再生とMIDIに反映（本物エンジン再生には未反映）</small>
+</div>
+<div class="editRow">
 <strong>プロジェクト:</strong>
 <label style="margin:0">名前 <input id="projectName" type="text" maxlength="40" placeholder="曲名など" style="width:11rem;padding:.4rem"></label>
 <button id="projectSaveBtn" type="button" class="editBtn">名前を付けて保存</button>
@@ -378,7 +401,7 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 
 <section id="melodyBox" style="background:#1a1f2b;border:1px solid #2ea043;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
 <h2 style="font-size:1.05rem;margin:.1rem 0 .4rem">メロディ・ピアノロール＋エフェクト＋スウィング</h2>
-<p style="font-size:.9rem">選択中の小節（コードカードをクリックで切替）に、16ステップ×表示2オクターブ（音域C3〜B6、表示窓はオクターブ切替）でメロディを置けます。セルをクリックで置く／消す（置いた音はその場で鳴ります）。置いたノートは<strong>ドラッグで移動</strong>、<strong>Shift+ドラッグで長さ変更</strong>できます（移動先に別のノートがある時は動きません）。
+<p style="font-size:.9rem">選択中の小節（コードカードをクリックで切替）に、16ステップ×表示2オクターブ（音域C3〜B6、表示窓はオクターブ切替）でメロディを置けます。セルをクリックで置く／消す（置いた音はその場で鳴ります）。<strong>表示を4小節にすると選択小節から4小節分を並べて編集</strong>でき、ドラッグで小節をまたいで移動もできます（黄色の縦線が小節頭）。置いたノートは<strong>ドラッグで移動</strong>、<strong>Shift+ドラッグで長さ変更</strong>できます（移動先に別のノートがある時は動きません）。
 メロディは<strong>簡易シンセ再生とMIDI書き出し（メロディトラック）</strong>に反映され、ミキサーの「メロディ」で音量・パン・ミュート/ソロも効きます。
 小節の追加・複製・削除・移動・範囲コピペ・移調にも追従します（移調でC3〜B6の外へ出た音は消えます）。
 <strong>本物エンジン再生にはメロディ・エフェクト・スウィングは未反映</strong>です（エンジンに差し替えの口が無いため）。</p>
@@ -387,6 +410,8 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <label style="margin:0">音の長さ <select id="rollLength" style="padding:.45rem">
 <option value="1">16分</option><option value="2" selected>8分</option>
 <option value="4">4分</option><option value="8">2分</option></select></label>
+<label style="margin:0">表示 <select id="rollBarsSelect" style="padding:.45rem">
+<option value="1">1小節</option><option value="4">4小節</option></select></label>
 <button id="rollPrevBtn" type="button" class="editBtn">◀ 前の小節</button>
 <button id="rollNextBtn" type="button" class="editBtn">次の小節 ▶</button>
 <button id="rollClearBarBtn" type="button" class="editBtn">この小節のメロディを消す</button>

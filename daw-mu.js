@@ -6,7 +6,7 @@
 // 反映される。本物エンジン（walzerjs）再生には現状反映されない
 // （エンジン側にトラック別ゲイン／パターン差し替えの口が無いため）。
 
-import { normalizeLoopRange } from "./arrange-mu.js";
+import { normalizeLoopRange, normalizeTempoMap } from "./arrange-mu.js";
 
 export const MIXER_TRACKS = [
   ["melody", "メロディ"],
@@ -67,9 +67,20 @@ export function normalizeDrumPattern(input) {
   if (!input || typeof input !== "object") return out;
   for (const [id] of DRUM_ROWS) {
     if (Array.isArray(input[id]) && input[id].length === 16)
-      out[id] = input[id].map(Boolean);
+      // false=OFF / true=通常 / 2=アクセント（2026-12-21）。旧保存（bool）も読める
+      out[id] = input[id].map((v) => (v === 2 ? 2 : !!v));
   }
   return out;
+}
+// クリックで OFF→通常→アクセント→OFF と回す（UI用）。
+// toggleDrumStep は従来通りON/OFFだけ（既存の意味を変えない）。
+export function cycleDrumStep(pattern, rowId, step) {
+  const next = normalizeDrumPattern(pattern);
+  if (!next[rowId] || !Number.isInteger(step) || step < 0 || step > 15)
+    throw new Error(`ドラム位置が範囲外です: ${rowId}/${step}`);
+  const cur = next[rowId][step];
+  next[rowId][step] = cur === 2 ? false : cur ? 2 : true;
+  return next;
 }
 export function toggleDrumStep(pattern, rowId, step) {
   const next = normalizeDrumPattern(pattern);
@@ -84,7 +95,8 @@ export function drumPatternEvents(pattern) {
   const ev = [];
   for (const [id] of DRUM_ROWS)
     p[id].forEach((on, step) => {
-      if (on) ev.push({ beat: step * 0.25, type: id, open: id === "hat" && step === 14, durBeats: 0.25 });
+      if (on) ev.push({ beat: step * 0.25, type: id, open: id === "hat" && step === 14,
+        durBeats: 0.25, accent: on === 2 });
     });
   return ev.sort((a, b) => a.beat - b.beat);
 }
@@ -180,6 +192,8 @@ export function buildAutosave(state) {
     sections: Array.isArray(state.sections) ? state.sections : [],
     fx: normalizeFx(state.fx), swing: normalizeSwing(state.swing),
     loopRange: normalizeLoopRange(state.loopRange, Array.isArray(state.bars) ? state.bars.length : 1),
+    tempoMap: normalizeTempoMap(state.tempoMap, Array.isArray(state.bars) ? state.bars.length : 0),
+    voicing: ["close", "open", "low"].includes(state.voicing) ? state.voicing : "close",
   });
 }
 // 壊れていたら例外（呼び出し側で捨てて通常起動する）
@@ -204,6 +218,8 @@ export function parseAutosave(text) {
     sections: Array.isArray(d.sections) ? d.sections : [],
     fx: normalizeFx(d.fx), swing: normalizeSwing(d.swing),
     loopRange: normalizeLoopRange(d.loopRange, d.bars.length),
+    tempoMap: normalizeTempoMap(d.tempoMap, d.bars.length),
+    voicing: ["close", "open", "low"].includes(d.voicing) ? d.voicing : "close",
     savedAt: String(d.savedAt ?? ""),
   };
 }
