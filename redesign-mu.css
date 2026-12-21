@@ -1,0 +1,38 @@
+/* Walzer 親切設計 (2026-12-21) : 機能はそのまま、見た目と配置だけ整理 */
+body{max-width:1040px;margin:0 auto;padding:2rem 1.25rem 8.5rem;background:#101216;color:#eceef3;line-height:1.65}
+.appHeader{margin-bottom:1.5rem}
+.appHeader h1{font-size:2rem;letter-spacing:.02em;margin:0 0 .35rem}
+.lead{font-size:1.08rem;color:#d6dae3;margin:0 0 1rem}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:.7rem;list-style:none;padding:0;margin:0 0 .8rem}
+.steps li{background:#1a1e27;border:1px solid #2c3342;border-radius:.8rem;padding:.85rem 1rem}
+.steps strong{display:block;font-size:1rem}
+.steps span{color:#aeb6c6;font-size:.9rem}
+.hint{color:#9aa4b8;font-size:.92rem}
+@media(max-width:700px){.steps{grid-template-columns:1fr}body{padding:1.2rem .8rem 9rem}}
+#libraryBox,.nowPlaying,.panel{background:#171b23!important;border:1px solid #2c3342!important;border-radius:1rem!important;padding:1.1rem 1.2rem!important;margin:1rem 0!important;max-width:none!important}
+#libraryBox h2,.nowPlaying h2{font-size:1.15rem;margin:.1rem 0 .8rem}
+#librarySongs button{text-align:left;line-height:1.45}
+.nowPlaying #status{margin:.5rem 0 1rem;font-size:1.05rem}
+#counter{font-size:1.55rem}
+#chartWrap{max-width:none;margin-top:1rem}
+#chart{gap:.75rem}
+.bar{border-radius:.8rem;padding:.7rem .75rem .8rem;background:#1c212d}
+.chord{font-size:1.45rem;padding:.7rem .1rem}
+.legend{font-size:.82rem;color:#8f99ad}
+.panel{padding:0!important;overflow:hidden}
+.panel>summary{cursor:pointer;list-style:none;padding:1rem 1.2rem;display:flex;flex-wrap:wrap;gap:.35rem 1rem;align-items:baseline}
+.panel>summary::-webkit-details-marker{display:none}
+.panel>summary span{font-size:1.08rem;font-weight:750}
+.panel>summary small{color:#aeb6c6;font-size:.9rem}
+.panel>summary::after{content:"開く ▾";margin-left:auto;color:#9db8ff;font-size:.9rem;font-weight:700}
+.panel[open]>summary::after{content:"閉じる ▴"}
+.panelBody{padding:0 1.2rem 1.2rem;border-top:1px solid #2c3342}
+.panelBody>section{background:transparent!important;border:0!important;padding:.4rem 0 0!important;margin:0!important;max-width:none!important}
+.panelBody h2{display:none}
+button{border-radius:.65rem}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #f0c75e;outline-offset:2px}
+#transport{justify-content:center;padding:.85rem 1rem calc(.85rem + env(safe-area-inset-bottom));background:#171b23f2;border-top:1px solid #394254}
+#transport #play{font-size:1.25rem;padding:.9rem 2.6rem;font-weight:800}
+#transport #stop{font-size:1.1rem;padding:.9rem 1.8rem}
+.glossary li{margin:.45rem 0;color:#c9d1e0}
+small{line-height:1.6}

@@ -187,16 +187,22 @@
   #melodyBox .editBtn{font-size:.95rem;padding:.55rem 1rem;background:#333a4a;color:#e8eaf0}
   #melodyBox input[type=range]{width:150px}
 </style>
+<link rel="stylesheet" href="./redesign-mu.css">
 <script type="importmap">
 { "imports": { "walzerjs": "./node_modules/walzerjs/dist-lib/index.js" } }
 </script>
 </head>
 <body>
-<h1>Walzerスタジオ（統合版）-mu</h1>
-<p><strong>ここがWalzerの本体です。</strong>旧Space「Walzerスタジオ」（互換エンジン）と本物エンジン試作を統合し、
-アルバム39曲（作曲30／コード進行勉強用7／耳コピ2）をこちらへ移行しました（2026-12-16）。
-旧SpaceとムーOS内のコピーは統合前の保存版で、新しい曲・修正はここにだけ入ります。</p>
-<p>本物のRust/WASMエンジン（walzerjs 0.2.0）で再生します。解析（Demucs＋BTC）・食い判別・コード編集・MIDI／Walzer形式書き出しもここにあります。</p>
+<header class="appHeader">
+  <h1>Walzerスタジオ</h1>
+  <p class="lead">曲を選んで、下の大きな「▶ 再生」を押すだけ。コードの流れが小節ごとに光ります。</p>
+  <ol class="steps">
+    <li><strong>1. 曲を選ぶ</strong><span>下のアルバムから1曲クリック</span></li>
+    <li><strong>2. 再生する</strong><span>画面下の「▶ 再生」。止める時は「■ 停止」</span></li>
+    <li><strong>3. コードを見る・直す</strong><span>光っている所が今のコード。直したい時だけ下の道具を開く</span></li>
+  </ol>
+  <p class="hint">迷ったら、まず再生だけ。編集・解析・ミキサーは必要な時だけ開けば大丈夫です。</p>
+</header>
 <section id="libraryBox" style="background:#1a1f2b;border:1px solid #2b3247;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
 <h2 style="font-size:1.05rem;margin:.1rem 0 .6rem">アルバム（旧Walzerスタジオから移行）</h2>
 <div id="albumButtons" style="display:flex;flex-wrap:wrap;gap:.45rem"></div>
@@ -207,10 +213,46 @@
 旧Spaceの専用パターンコード（Strudel風記法）は本物エンジンでそのまま実行できないため、データとして保存のみで、
 伴奏はこちらのパターン（食い・裏打ちは下の演出設定に従います）で鳴ります。旧SpaceのDAWレーン表示・スタイル・ガチャは未移行です。</small>
 </section>
-<p style="font-size:.9rem"><strong>食い・裏打ちについて:</strong> 食い（次コードの先取り）と裏打ちは、解析で見つけたものではなく<strong>伴奏パターンの演出</strong>です。
-音声ファイルを解析した場合は、原曲で実際に食っているかを小節ごとに判別してカードに表示し、伴奏の食いはその判別結果に基づいて入れます（全小節には入れません）。
-判別はBPM・拍位置の推定に依存するため、外れることもあります。</p>
-<section id="importBox" style="background:#1a1f2b;border:1px solid #2b3247;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
+<section class="nowPlaying" aria-label="いまの曲とコード">
+  <h2>いまの曲</h2>
+  <div id="status">未再生。▶再生を押すとエンジンとサンプルを読み込みます。</div>
+  <div id="counter">小節 – / 8　拍 – <small>ループ 0回目</small></div>
+<div id="meterWrap"><div id="meter"></div></div>
+<div id="meterLabel">出力レベル（analyser）: 音が出ていればここが動きます</div>
+  <div id="chartWrap" class="hideKui hidePattern"><div id="chart"></div></div>
+<p class="legend">
+  各小節のコード直下が拍タイムライン（1〜4拍、白線＝いまの位置）／青＝いまのコード・拍／
+  カード下のバッジ＝原曲の食い判別（解析結果。BPM・拍位置の推定に依存し外れることもあります）／
+  伴奏再生中だけ: 2・4拍目の黄＝裏打ちスネア、各拍右上の「裏」丸＝裏打ちスタブ（伴奏パターンの演出）／
+  伴奏で食う小節の再生中だけ: 4拍目末尾の斜線ゾーン＝食い（次小節頭が黄に光る）／
+  コードをクリックすると編集用に選択されます（上の編集パネルで直せます）／小節カードはドラッグで並べ替え（メロディ・セクションも追従、食い判別は無効化）／
+  小節カードのコード以外をクリックするとその小節へ移動します（元音源／シンセ再生時）
+</p>
+</section>
+<details class="panel">
+<summary><span>再生のしかたを変える</span><small>伴奏／元音源、食い（次コードの先取り）、強さの設定</small></summary>
+<div class="panelBody"><div style="margin-top:1rem">
+  再生モード:
+  <label style="display:inline-block;margin:0 .8rem 0 .4rem"><input type="radio" name="playMode" value="accomp" checked> 伴奏再生（解析した進行を鳴らす）</label>
+  <label style="display:inline-block;margin:0"><input type="radio" name="playMode" value="original"> 元音源再生（元の曲を流して進行を追う）</label>
+</div>
+<p id="originalInfo" style="font-size:.9rem">元音源: なし（音声ファイルを解析すると、元の曲を流しながら進行を追えます）</p>
+<label>元音源のずれ調整（秒） <input id="offsetInput" type="number" step="0.1" min="-30" max="30" value="0" style="width:6rem;padding:.4rem">
+<small style="color:#aab3c5">+でチャート表示を進めます。イントロ等で小節頭がずれる時に合わせてください</small></label>
+<div style="margin-top:1rem">
+  伴奏の食いパターン:
+  <label style="display:inline-block;margin:0 .8rem 0 .4rem"><input type="radio" name="kuiMode" value="detected" checked> 判別結果に従う（原曲で食ってる小節だけ）</label>
+  <label style="display:inline-block;margin:0 .8rem 0 0"><input type="radio" name="kuiMode" value="on"> 全小節ON（演出）</label>
+  <label style="display:inline-block;margin:0"><input type="radio" name="kuiMode" value="off"> OFF</label>
+  <small style="color:#aab3c5">※食いは解析結果そのものではなく伴奏の演出です。判別が無い曲（テキスト取り込み等）では「判別結果に従う」は食いなしになります</small>
+</div>
+<label>強度（intensity）: <span id="ival">0.70</span>（0.50以上で裏打ちスタブが入ります）<br>
+<input id="intensity" type="range" min="0" max="1" step="0.01" value="0.7"></label></div>
+</details>
+
+<details class="panel">
+<summary><span>自分の曲を取り込む</span><small>音声ファイルやコード進行テキストから、コードを読み取ります</small></summary>
+<div class="panelBody"><section id="importBox" style="background:#1a1f2b;border:1px solid #2b3247;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
 <h2 style="font-size:1.05rem;margin:.1rem 0 .6rem">曲を取り込む（BTCモデル解析）</h2>
 <p style="font-size:.9rem">手元の音声ファイル（mp3/wav/m4a（AAC）等）を読み込んで、BTCコード認識モデル（初回のみ約13MB取得）で<strong>一曲通して</strong>コード解析します（小節数の上限なし）。失敗時は自前の簡易解析に切り替わります。コード進行テキストの貼り付けでも取り込めます。※ALAC（Appleロスレス）のm4aはブラウザでデコードできません。長い曲ほど解析時間とメモリを使います（進捗は画面に表示されます）。</p>
 <p style="font-size:.8rem;color:#aab3c5">BTCモデルの重みは学習データ（CC BY-NC-SA）由来でライセンスが不透明なため、個人利用・非商用の範囲で使ってください。</p>
@@ -264,37 +306,12 @@ Walzer形式（JSON）はコード進行＋食い判別＋BPMの保存用で、�
 （音声・ステム自体は含まれません）。どちらも現在の食いパターン設定（判別結果に従う／全小節ON／OFF）で書き出します。
 WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではありません）をミキサー・エフェクト・スウィング・メロディ込みで描画します（最大10分、末尾に残響用2秒）。</small>
 </div>
-</section>
+</section></div>
+</details>
 
-<div id="status">未再生。▶再生を押すとエンジンとサンプルを読み込みます。</div>
-
-<div id="transport">
-<button id="play">▶ 再生</button>
-<button id="stop" disabled>■ 停止</button>
-<label><input id="autoScroll" type="checkbox" checked> 再生位置へ自動スクロール</label>
-<label><input id="metronome" type="checkbox"> メトロノーム</label>
-<label><input id="countIn" type="checkbox"> カウントイン1小節</label>
-<span id="transportNote">スペースキーでも再生/停止できます（メトロノーム／カウントインは簡易シンセ再生のみ）</span>
-</div>
-<div style="margin-top:1rem">
-  再生モード:
-  <label style="display:inline-block;margin:0 .8rem 0 .4rem"><input type="radio" name="playMode" value="accomp" checked> 伴奏再生（解析した進行を鳴らす）</label>
-  <label style="display:inline-block;margin:0"><input type="radio" name="playMode" value="original"> 元音源再生（元の曲を流して進行を追う）</label>
-</div>
-<p id="originalInfo" style="font-size:.9rem">元音源: なし（音声ファイルを解析すると、元の曲を流しながら進行を追えます）</p>
-<label>元音源のずれ調整（秒） <input id="offsetInput" type="number" step="0.1" min="-30" max="30" value="0" style="width:6rem;padding:.4rem">
-<small style="color:#aab3c5">+でチャート表示を進めます。イントロ等で小節頭がずれる時に合わせてください</small></label>
-<div style="margin-top:1rem">
-  伴奏の食いパターン:
-  <label style="display:inline-block;margin:0 .8rem 0 .4rem"><input type="radio" name="kuiMode" value="detected" checked> 判別結果に従う（原曲で食ってる小節だけ）</label>
-  <label style="display:inline-block;margin:0 .8rem 0 0"><input type="radio" name="kuiMode" value="on"> 全小節ON（演出）</label>
-  <label style="display:inline-block;margin:0"><input type="radio" name="kuiMode" value="off"> OFF</label>
-  <small style="color:#aab3c5">※食いは解析結果そのものではなく伴奏の演出です。判別が無い曲（テキスト取り込み等）では「判別結果に従う」は食いなしになります</small>
-</div>
-<label>強度（intensity）: <span id="ival">0.70</span>（0.50以上で裏打ちスタブが入ります）<br>
-<input id="intensity" type="range" min="0" max="1" step="0.01" value="0.7"></label>
-
-<section id="editBox" style="background:#1a1f2b;border:1px solid #b58900;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
+<details class="panel">
+<summary><span>コードを直す</span><small>コードをクリックして選んでから、ここで直します</small></summary>
+<div class="panelBody"><section id="editBox" style="background:#1a1f2b;border:1px solid #b58900;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
 <h2 style="font-size:1.05rem;margin:.1rem 0 .4rem">編集（コードを直す・小節をいじる）</h2>
 <p style="font-size:.9rem">小節カードの<strong>コードをクリック</strong>すると選択され、ここでルート・種類・ベース音を変えられます（半小節ごと。1コードだけの小節は後半を変えると2コードになります）。
 小節の追加・複製・削除は各カード右上のボタンか、下のボタンでできます。<strong>コードを別のコードへドラッグすると入れ替え</strong>できます（Undo可）。編集は伴奏再生・MIDI・Walzer形式書き出しにそのまま反映されます。
@@ -323,10 +340,12 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <span id="sectionJump" style="display:inline-flex;flex-wrap:wrap;gap:.35rem"></span>
 <small style="color:#aab3c5">カードに緑バッジ表示、MIDIマーカーとWalzer形式・自動保存にも入ります。小節カードはドラッグでも並べ替えできます</small>
 </div>
-</section>
+</section></div>
+</details>
 
-
-<section id="dawBox" style="background:#1a1f2b;border:1px solid #4f7cff;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
+<details class="panel">
+<summary><span>音を整える・並べ替える</span><small>ミキサー、ドラム、移調、範囲コピペ、ループ、保存</small></summary>
+<div class="panelBody"><section id="dawBox" style="background:#1a1f2b;border:1px solid #4f7cff;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
 <h2 style="font-size:1.05rem;margin:.1rem 0 .4rem">ミキサー・ドラム・移調・範囲コピペ（DAW化）</h2>
 <p style="font-size:.9rem"><strong>正直な限界:</strong> ミキサーとドラムパターンは<strong>簡易シンセ再生とMIDI書き出し</strong>に反映されます。
 本物エンジン（walzerjs）再生には現状反映されません（エンジンにトラック別ゲイン／パターン差し替えの口が無いため）。
@@ -397,9 +416,12 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <strong>自動保存:</strong> <span id="autosaveInfo" style="color:#aab3c5;font-size:.9rem">編集・取り込みのたびにこのブラウザへ保存し、次回開いた時に復元します（音声・ステムは含みません）</span>
 <button id="autosaveClearBtn" type="button" class="editBtn">自動保存を消す</button>
 </div>
-</section>
+</section></div>
+</details>
 
-<section id="melodyBox" style="background:#1a1f2b;border:1px solid #2ea043;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
+<details class="panel">
+<summary><span>メロディを作る</span><small>ピアノロール（音を置く表）、響き、スウィング（跳ねるリズム）</small></summary>
+<div class="panelBody"><section id="melodyBox" style="background:#1a1f2b;border:1px solid #2ea043;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
 <h2 style="font-size:1.05rem;margin:.1rem 0 .4rem">メロディ・ピアノロール＋エフェクト＋スウィング</h2>
 <p style="font-size:.9rem">選択中の小節（コードカードをクリックで切替）に、16ステップ×表示2オクターブ（音域C3〜B6、表示窓はオクターブ切替）でメロディを置けます。セルをクリックで置く／消す（置いた音はその場で鳴ります）。<strong>表示を4小節にすると選択小節から4小節分を並べて編集</strong>でき、ドラッグで小節をまたいで移動もできます（黄色の縦線が小節頭）。置いたノートは<strong>ドラッグで移動</strong>、<strong>Shift+ドラッグで長さ変更</strong>できます（移動先に別のノートがある時は動きません）。
 メロディは<strong>簡易シンセ再生とMIDI書き出し（メロディトラック）</strong>に反映され、ミキサーの「メロディ」で音量・パン・ミュート/ソロも効きます。
@@ -436,21 +458,27 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <button id="tapBtn" type="button" class="editBtn">♪ タップ</button>
 <span id="tapInfo" style="color:#aab3c5;font-size:.9rem">曲に合わせて数回叩くとBPM欄に入ります（2秒空くと数え直し）</span>
 </div>
-</section>
+</section></div>
+</details>
 
-<div id="counter">小節 – / 8　拍 – <small>ループ 0回目</small></div>
-<div id="meterWrap"><div id="meter"></div></div>
-<div id="meterLabel">出力レベル（analyser）: 音が出ていればここが動きます</div>
-
-<div id="chartWrap" class="hideKui hidePattern"><div id="chart"></div></div>
-<p class="legend">
-  各小節のコード直下が拍タイムライン（1〜4拍、白線＝いまの位置）／青＝いまのコード・拍／
-  カード下のバッジ＝原曲の食い判別（解析結果。BPM・拍位置の推定に依存し外れることもあります）／
-  伴奏再生中だけ: 2・4拍目の黄＝裏打ちスネア、各拍右上の「裏」丸＝裏打ちスタブ（伴奏パターンの演出）／
-  伴奏で食う小節の再生中だけ: 4拍目末尾の斜線ゾーン＝食い（次小節頭が黄に光る）／
-  コードをクリックすると編集用に選択されます（上の編集パネルで直せます）／小節カードはドラッグで並べ替え（メロディ・セクションも追従、食い判別は無効化）／
-  小節カードのコード以外をクリックするとその小節へ移動します（元音源／シンセ再生時）
-</p>
+<details class="panel glossary"><summary><span>言葉の説明</span><small>分からない言葉があったらここ</small></summary><div class="panelBody">
+<ul>
+<li><strong>小節</strong>：音楽を区切る箱。ここでは1箱に4拍入っています。</li>
+<li><strong>コード</strong>：同時に鳴る音の組み合わせ。Am7、G7などの名前で表示します。</li>
+<li><strong>食い</strong>：次のコードを少し早く始めること。解析で見つけた場合と、伴奏の演出の場合を分けて表示します。</li>
+<li><strong>裏打ち</strong>：拍と拍の間を強くすること。2・4拍目のスネアや「裏」の丸で示します。</li>
+<li><strong>BPM</strong>：曲の速さ。数字が大きいほど速くなります。</li>
+<li><strong>ステム</strong>：曲をドラム・ベース・ボーカルなどに分けた音。</li>
+<li><strong>ピアノロール</strong>：横が時間、縦が音の高さの表。マスを押してメロディを置きます。</li>
+</ul></div></details>
+<div id="transport">
+<button id="play">▶ 再生</button>
+<button id="stop" disabled>■ 停止</button>
+<label><input id="autoScroll" type="checkbox" checked> 再生位置へ自動スクロール</label>
+<label><input id="metronome" type="checkbox"> メトロノーム</label>
+<label><input id="countIn" type="checkbox"> カウントイン1小節</label>
+<span id="transportNote">スペースキーでも再生/停止できます（メトロノーム／カウントインは簡易シンセ再生のみ）</span>
+</div>
 
 <script type="module" src="./app-mu.js"></script>
 </body>
