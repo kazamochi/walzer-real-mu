@@ -209,25 +209,25 @@
 <p id="albumSub" style="font-size:.9rem"></p>
 <div id="librarySongs" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:.5rem;margin-top:.6rem"></div>
 <p id="libraryInfo" style="font-size:.9rem;line-height:1.7"></p>
-<small style="color:#aab3c5">曲を選ぶと進行・BPM・強度を読み込みます（再生は▶ボタン）。
-旧Spaceの専用パターンコード（Strudel風記法）は本物エンジンでそのまま実行できないため、データとして保存のみで、
-伴奏はこちらのパターン（食い・裏打ちは下の演出設定に従います）で鳴ります。旧SpaceのDAWレーン表示・スタイル・ガチャは未移行です。</small>
+<small style="color:#aab3c5">曲をクリックすると読み込み、下の「いまの曲」へ移動します。再生は画面下の「▶ 再生」です。曲が多いアルバムは枠の中でスクロールできます。</small>
 </section>
-<section class="nowPlaying" aria-label="いまの曲とコード">
+<section class="nowPlaying" id="nowPlaying" aria-label="いまの曲とコード">
   <h2>いまの曲</h2>
+  <p id="songInfo">デフォルト曲（8小節 / BPM112）</p>
   <div id="status">未再生。▶再生を押すとエンジンとサンプルを読み込みます。</div>
   <div id="counter">小節 – / 8　拍 – <small>ループ 0回目</small></div>
 <div id="meterWrap"><div id="meter"></div></div>
-<div id="meterLabel">出力レベル（analyser）: 音が出ていればここが動きます</div>
+<div id="meterLabel">音の大きさ：動いていれば音が出ています</div>
   <div id="chartWrap" class="hideKui hidePattern"><div id="chart"></div></div>
+<p class="legend">青＝いまのコードと拍。コード直下の1〜4が拍です。コードをクリックすると、下の「コードを直す」が開きます。</p>
+<details class="legendDetails"><summary>色と記号の意味（必要な時だけ）</summary>
 <p class="legend">
-  各小節のコード直下が拍タイムライン（1〜4拍、白線＝いまの位置）／青＝いまのコード・拍／
-  カード下のバッジ＝原曲の食い判別（解析結果。BPM・拍位置の推定に依存し外れることもあります）／
+  白線＝いまの位置／カード下のバッジ＝原曲の食い判別（解析結果。BPM・拍位置の推定に依存し外れることもあります）／
   伴奏再生中だけ: 2・4拍目の黄＝裏打ちスネア、各拍右上の「裏」丸＝裏打ちスタブ（伴奏パターンの演出）／
   伴奏で食う小節の再生中だけ: 4拍目末尾の斜線ゾーン＝食い（次小節頭が黄に光る）／
-  コードをクリックすると編集用に選択されます（上の編集パネルで直せます）／小節カードはドラッグで並べ替え（メロディ・セクションも追従、食い判別は無効化）／
+  小節カードはドラッグで並べ替え（メロディ・セクションも追従、食い判別は無効化）／
   小節カードのコード以外をクリックするとその小節へ移動します（元音源／シンセ再生時）
-</p>
+</p></details>
 </section>
 <details class="panel">
 <summary><span>再生のしかたを変える</span><small>伴奏／元音源、食い（次コードの先取り）、強さの設定</small></summary>
@@ -247,7 +247,12 @@
   <small style="color:#aab3c5">※食いは解析結果そのものではなく伴奏の演出です。判別が無い曲（テキスト取り込み等）では「判別結果に従う」は食いなしになります</small>
 </div>
 <label>強度（intensity）: <span id="ival">0.70</span>（0.50以上で裏打ちスタブが入ります）<br>
-<input id="intensity" type="range" min="0" max="1" step="0.01" value="0.7"></label></div>
+<input id="intensity" type="range" min="0" max="1" step="0.01" value="0.7"></label>
+<div style="margin-top:1rem">
+  <label style="display:inline-block;margin:0 .8rem 0 0"><input id="metronome" type="checkbox"> メトロノーム（拍ごとにクリック）</label>
+  <label style="display:inline-block;margin:0"><input id="countIn" type="checkbox"> カウントイン1小節（始まる前に4拍数える）</label>
+  <small style="color:#aab3c5">どちらも簡易シンセ再生の時だけ効きます</small>
+</div></div>
 </details>
 
 <details class="panel">
@@ -285,7 +290,6 @@ WAV保存は16bit/44.1kHzステレオで、長い曲ほどファイルが大き�
 <option value="pad">pad（ストリングス系）</option><option value="sawtooth">sawtooth</option>
 <option value="square">square</option><option value="triangle">triangle</option><option value="sine">sine</option>
 </select></label>
-<p id="songInfo" style="font-weight:600"></p>
 <div id="exportBox" style="margin-top:.8rem;background:#232838;border-radius:.5rem;padding:.7rem .9rem">
 <strong>書き出し（解析結果を持ち出す）</strong>
 <div style="display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.5rem">
@@ -309,7 +313,7 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 </section></div>
 </details>
 
-<details class="panel">
+<details class="panel" id="editPanel">
 <summary><span>コードを直す</span><small>コードをクリックして選んでから、ここで直します</small></summary>
 <div class="panelBody"><section id="editBox" style="background:#1a1f2b;border:1px solid #b58900;border-radius:.6rem;padding:1rem;margin:1rem 0;max-width:980px">
 <h2 style="font-size:1.05rem;margin:.1rem 0 .4rem">編集（コードを直す・小節をいじる）</h2>
@@ -470,14 +474,23 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <li><strong>BPM</strong>：曲の速さ。数字が大きいほど速くなります。</li>
 <li><strong>ステム</strong>：曲をドラム・ベース・ボーカルなどに分けた音。</li>
 <li><strong>ピアノロール</strong>：横が時間、縦が音の高さの表。マスを押してメロディを置きます。</li>
+<li><strong>ミキサー</strong>：コード・ベース・ドラムなど、音ごとの大きさを整える所。</li>
+<li><strong>パン</strong>：音を左・右のどちらから聞こえさせるか。</li>
+<li><strong>ソロ／ミュート</strong>：ソロはその音だけ、ミュートはその音を消します。</li>
+<li><strong>移調</strong>：曲全体の音の高さを、半音単位で上げ下げすること。</li>
+<li><strong>A-Bループ</strong>：決めた小節の範囲だけを繰り返し再生すること。</li>
+<li><strong>テンポマップ</strong>：小節ごとに曲の速さ（BPM）を変える設定。</li>
+<li><strong>ボイシング</strong>：コードの音の積み方。広げたり低くしたりできます。</li>
+<li><strong>スウィング</strong>：裏の拍を少し遅らせて、跳ねるリズムにすること。</li>
+<li><strong>リバーブ／ディレイ</strong>：リバーブは部屋の響き、ディレイはやまびこのような繰り返し。</li>
+<li><strong>MIDI</strong>：Cubaseなどの作曲ソフトで開ける、音の指示書のようなファイル。</li>
+<li><strong>解析と演出の違い</strong>：解析は元の曲から読み取った結果、演出は伴奏をそれらしく鳴らすための付け足しです。画面では分けて表示します。</li>
 </ul></div></details>
 <div id="transport">
 <button id="play">▶ 再生</button>
 <button id="stop" disabled>■ 停止</button>
 <label><input id="autoScroll" type="checkbox" checked> 再生位置へ自動スクロール</label>
-<label><input id="metronome" type="checkbox"> メトロノーム</label>
-<label><input id="countIn" type="checkbox"> カウントイン1小節</label>
-<span id="transportNote">スペースキーでも再生/停止できます（メトロノーム／カウントインは簡易シンセ再生のみ）</span>
+<span id="transportNote">スペースキーでも再生/停止できます</span>
 </div>
 
 <script type="module" src="./app-mu.js"></script>

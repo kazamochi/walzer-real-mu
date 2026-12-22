@@ -176,14 +176,16 @@ function buildChart() {
       : chordsInBar.map((chord, slot) => ({ chord, slot, beat: beats[slot] }));
     const chordHtml = slots.map(({ chord, slot, beat }) => `
       <div class="chord${i === selBar && slot === selSlot ? " selected" : ""}"
-           data-slot="${slot}" draggable="true"
+           data-slot="${slot}" draggable="true" role="button" tabindex="0"
+           aria-pressed="${i === selBar && slot === selSlot}"
+           aria-label="${i + 1}小節目 ${beat + 1}拍目 ${chord}。選ぶとコードを直す欄が開きます"
            title="クリックで編集選択／別のコードへドラッグで入れ替え">${chord}<small>${beat + 1}拍目</small></div>`).join("");
     const sectionLabel = curSections[i];
     bar.innerHTML = `
     <div class="barNo">${i + 1}小節目</div>${sectionLabel ? `<span class="sectionBadge"></span>` : ""}${curTempoMap[i] ? `<span class="tempoBadge">BPM${curTempoMap[i]}</span>` : ""}<span class="barTools">
-      <button type="button" class="barToolBtn" data-bar-action="insert" title="この小節の後ろに小節を追加">＋追加</button>
-      <button type="button" class="barToolBtn" data-bar-action="duplicate" title="この小節を複製">複製</button>
-      <button type="button" class="barToolBtn" data-bar-action="delete" title="この小節を削除"
+      <button type="button" class="barToolBtn" data-bar-action="insert" aria-label="${i + 1}小節目の後ろに小節を追加" title="この小節の後ろに小節を追加">＋追加</button>
+      <button type="button" class="barToolBtn" data-bar-action="duplicate" aria-label="${i + 1}小節目を複製" title="この小節を複製">複製</button>
+      <button type="button" class="barToolBtn" data-bar-action="delete" aria-label="${i + 1}小節目を削除（元に戻すで戻せます）" title="この小節を削除"
         ${curBars.length <= 1 ? "disabled" : ""}>削除</button>
     </span>
     <div class="chords">${chordHtml}
@@ -535,7 +537,8 @@ const isFormTarget = (el) =>
 // ボタンにフォーカスがある時はブラウザ標準のボタン操作に任せて二重発火を防ぐ）
 window.addEventListener("keydown", (e) => {
   if (e.code !== "Space" || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (isFormTarget(e.target) || e.target?.tagName === "BUTTON") return;
+  if (e.defaultPrevented || isFormTarget(e.target) || e.target?.tagName === "BUTTON"
+      || e.target?.closest?.(".chord")) return; // コード選択のスペースと二重にしない
   e.preventDefault(); // ページスクロールを止める
   if (!stopBtn.disabled) stopBtn.click();
   else if (!playBtn.disabled) playBtn.click();
@@ -824,6 +827,8 @@ chartEl.addEventListener("click", (e) => {
   const chordEl = e.target.closest(".chord");
   if (chordEl) {
     selectChord(idx, Number(chordEl.dataset.slot) || 0);
+    const panel = $("editPanel");
+    if (panel) panel.open = true; // 直す場所を開いておく（画面は動かさない）
     return;
   }
   selectChord(idx, 0);
@@ -842,6 +847,21 @@ chartEl.addEventListener("click", (e) => {
   }
 });
 
+
+// コードはキーボードでも選べる（Enter／スペース。スペース再生と二重にしない）
+chartEl.addEventListener("keydown", (e) => {
+  const chordEl = e.target.closest?.(".chord");
+  if (!chordEl || (e.key !== "Enter" && e.key !== " ")) return;
+  e.preventDefault();
+  const barEl = e.target.closest(".bar");
+  const idx = barEls.findIndex((x) => x.bar === barEl);
+  if (idx < 0) return;
+  selectChord(idx, Number(chordEl.dataset.slot) || 0);
+  const panel = $("editPanel");
+  if (panel) panel.open = true;
+  // 再描画でフォーカスが消えるため、同じコードへ戻す
+  barEls[idx]?.chords[Number(chordEl.dataset.slot) || 0]?.focus();
+});
 
 // 小節カードのドラッグ並べ替え（HTML5 drag&drop）。移動先カードの位置へ
 // moveBar する（メロディ・セクション追従、食い判別は無効化）。
@@ -1203,6 +1223,7 @@ function renderDrumGrid() {
   }
 }
 $("drumResetBtn").addEventListener("click", () => {
+  if (!confirm("ドラムパターンを既定に戻しますか？\nいまのパターンは上書きされ、元に戻せません。")) return;
   curDrumPattern = defaultDrumPattern();
   renderDrumGrid(); saveAutosave();
   setStatus("ドラムパターンを既定に戻しました（キック0/1.75/2.5拍、スネア1/3/3.75拍＝裏打ち、ハット8分）。");
@@ -1234,6 +1255,7 @@ $("rangeDeleteBtn").addEventListener("click", () => {
     `${Math.min(a, b) + 1}〜${Math.max(a, b) + 1}小節目を削除`);
 });
 $("autosaveClearBtn").addEventListener("click", () => {
+  if (!confirm("自動保存を消しますか？\n次に開いた時は、保存していた曲ではなくデフォルト曲から始まります。")) return;
   try { localStorage.removeItem(AUTOSAVE_KEY); } catch {}
   $("autosaveInfo").textContent = "自動保存を消しました（次の編集・取り込みでまた保存されます）";
 });
@@ -1346,6 +1368,7 @@ function renderDrumPresets() {
     btn.className = "editBtn";
     btn.textContent = p.label;
     btn.addEventListener("click", () => {
+      if (!confirm(`ドラムパターンを「${p.label}」にしますか？\nいまのパターンは上書きされ、元に戻せません。`)) return;
       curDrumPattern = drumPresetPattern(p.id);
       renderDrumGrid(); saveAutosave();
       setStatus(`ドラムパターンを「${p.label}」にしました（前のパターンは上書き。簡易シンセの次の小節から・MIDIに反映。本物エンジン再生には未反映）。`);
@@ -1395,6 +1418,7 @@ function renderProjects() {
     const delBtn = document.createElement("button");
     delBtn.type = "button"; delBtn.className = "editBtn"; delBtn.textContent = "削除";
     delBtn.addEventListener("click", () => {
+      if (!confirm(`プロジェクト「${p.name}」を削除しますか？\n元に戻せません。`)) return;
       try {
         localStorage.setItem(PROJECTS_KEY,
           serializeProjects(deleteProject(loadProjects(), p.name)));
@@ -2028,6 +2052,9 @@ async function setSong(bars, bpm, info, kui = null) {
   editHistory.clear(); selBar = 0; selSlot = 0; bassEstimateValid = true;
   $("bpmInput").value = bpm;
   $("songInfo").textContent = info;
+  curLibrarySongId = null; // ライブラリ以外・再取り込みでは選択表示を外す（ライブラリ側で付け直す）
+  for (const b of document.querySelectorAll(".librarySong"))
+    b.setAttribute("aria-pressed", "false");
   loaded = false; anchor = { pos: 0, at: 0 };
   synthPausedTotal = null;
   if (fallbackMode === "mp3") fallbackMode = null; // mp3はデフォルト曲専用
@@ -2042,6 +2069,7 @@ async function setSong(bars, bpm, info, kui = null) {
 // このGitHub Pages版を本体とし、旧Spaceのアルバム39曲を library-mu.js へ移行。
 // 旧SpaceとムーOS内コピーは統合前の保存版（新規追加・修正はここだけ）。
 let curAlbum = "composed";
+let curLibrarySongId = null; // いま選んでいるアルバム曲（他の取り込みで外れる）
 function renderLibrary() {
   const btnWrap = $("albumButtons");
   btnWrap.innerHTML = "";
@@ -2050,6 +2078,7 @@ function renderLibrary() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "stemBtn" + (album.id === curAlbum ? " listen" : "");
+    btn.setAttribute("aria-pressed", String(album.id === curAlbum));
     btn.textContent = `${album.label}（${count}曲）`;
     btn.addEventListener("click", () => { curAlbum = album.id; renderLibrary(); });
     btnWrap.appendChild(btn);
@@ -2060,6 +2089,9 @@ function renderLibrary() {
   for (const song of LIBRARY_SONGS.filter((s) => s.album === curAlbum)) {
     const btn = document.createElement("button");
     btn.type = "button";
+    btn.className = "librarySong";
+    btn.dataset.songId = song.id;
+    btn.setAttribute("aria-pressed", String(song.id === curLibrarySongId));
     btn.style.cssText = "text-align:left;background:#232838;color:#e8eaf0;border:1px solid #333a4a;padding:.6rem .7rem";
     const meta = [song.date, `${song.bars.length}小節`, `BPM${song.bpm}`].filter(Boolean).join(" ・ ");
     const origin = song.originalTitle
@@ -2072,6 +2104,9 @@ function renderLibrary() {
       const info = `${ALBUMS.find((a) => a.id === song.album)?.label ?? song.album}: ${song.name}`
         + `（${song.bars.length}小節 / BPM${song.bpm}）`;
       if (await setSong(song.bars.map((b) => [...b]), song.bpm, info)) {
+        curLibrarySongId = song.id;
+        for (const b of wrap.querySelectorAll(".librarySong"))
+          b.setAttribute("aria-pressed", String(b.dataset.songId === song.id));
         clearOriginalAudio(); // ライブラリ曲に元音源は無い
         curExportBase = song.id;
         if (typeof song.intensity === "number") {
@@ -2083,6 +2118,8 @@ function renderLibrary() {
         setStatus(`アルバムから読み込みました: ${song.name}（${song.bars.length}小節 / BPM${song.bpm}）。`
           + "「▶ 再生」で伴奏再生できます。食い・裏打ちは伴奏パターンの演出設定に従います"
           + "（旧Spaceの専用パターンコードは保存のみで、そのままは鳴りません）。");
+        // 次の手順（再生・コードを見る）へ案内する
+        $("nowPlaying")?.scrollIntoView({ behavior: "smooth", block: "start" });
       }
     });
     wrap.appendChild(btn);

@@ -36,3 +36,12 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 #transport #stop{font-size:1.1rem;padding:.9rem 1.8rem}
 .glossary li{margin:.45rem 0;color:#c9d1e0}
 small{line-height:1.6}
+
+/* 親切設計の続き (2026-12-22): 曲一覧で最初の画面を押し流さない */
+#librarySongs{max-height:22rem;overflow-y:auto;padding:.15rem;scrollbar-gutter:stable}
+.librarySong[aria-pressed="true"]{outline:3px solid #f0c75e;outline-offset:-3px}
+#albumButtons button[aria-pressed="true"]{outline:2px solid #f0c75e;outline-offset:1px}
+#songInfo{font-weight:700;color:#eceef3;margin:.1rem 0 .4rem}
+.legendDetails{margin-top:.35rem}
+.legendDetails summary{cursor:pointer;color:#9db8ff;font-size:.88rem;font-weight:700}
+.chord:focus-visible{outline:3px solid #f0c75e;outline-offset:2px}
