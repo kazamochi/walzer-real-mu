@@ -61,6 +61,16 @@ const counterEl = $("counter");
 const meterEl = $("meter");
 const autoScrollEl = $("autoScroll");
 const transportNoteEl = $("transportNote");
+// 動きを減らす設定の人には、自動スクロールを滑らせず即座に移す
+const scrollBehavior = () =>
+  window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+// BPM入力は40〜240に収め、直した時は黙らず知らせる（setStatus定義後に使う）
+function clampBpm(raw, fallback = 112) {
+  const v = Number(raw);
+  if (!Number.isFinite(v) || v === 0) return { bpm: fallback, fixed: true };
+  const bpm = Math.max(40, Math.min(240, Math.round(v)));
+  return { bpm, fixed: bpm !== v };
+}
 
 // 取り込みで変わる現在曲の状態
 let curBars = CHART.map(([a, b]) => [a, b]);
@@ -696,7 +706,7 @@ function drawAt(totalPos, wrap, opts = {}) {
     lastDrawnBar = nowBar;
     // 一曲通し再生では現在小節が見えるよう自動スクロール（切替可）
     if (nowBar >= 0 && playing && autoScrollEl?.checked)
-      barEls[nowBar].bar.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      barEls[nowBar].bar.scrollIntoView({ block: "nearest", behavior: scrollBehavior() });
   }
   if (kuiTarget !== lastKuiTarget) {
     if (lastKuiTarget >= 0 && lastKuiTarget !== nowBar)
@@ -806,7 +816,17 @@ document.querySelectorAll('input[name="kuiMode"]').forEach((radio) => {
   });
 });
 $("offsetInput").addEventListener("input", (e) => {
-  originalOffset = Number(e.target.value) || 0;
+  const v = Number(e.target.value) || 0;
+  originalOffset = Math.max(-30, Math.min(30, v));
+});
+$("offsetInput").addEventListener("change", (e) => {
+  const v = Number(e.target.value) || 0;
+  const fixed = Math.max(-30, Math.min(30, v));
+  if (fixed !== v) {
+    e.target.value = fixed;
+    originalOffset = fixed;
+    setStatus(`ずれ調整は-30〜30秒で入れてください。${fixed}秒に直しました。`);
+  }
 });
 
 // 小節カードのクリック: コード=編集選択 / 小節ボタン=追加・複製・削除 /
@@ -975,10 +995,14 @@ function refreshEditUi() {
   } else {
     $("editSelected").textContent += " ※このコード表記は編集UI未対応（追加・複製・削除は可）";
   }
-  $("editDeleteBtn").disabled = curBars.length <= 1;
+  const delBtn = $("editDeleteBtn");
+  delBtn.disabled = curBars.length <= 1;
+  delBtn.title = delBtn.disabled ? "最後の1小節は削除できません" : "選択中の小節を削除します（元に戻すで戻せます）";
   const ml = $("editMoveLeftBtn"), mr = $("editMoveRightBtn");
-  if (ml) ml.disabled = selBar <= 0;
-  if (mr) mr.disabled = selBar >= curBars.length - 1;
+  if (ml) { ml.disabled = selBar <= 0; ml.title = ml.disabled ? "先頭の小節なので前へ動かせません" : "選択中の小節を1つ前へ動かします"; }
+  if (mr) { mr.disabled = selBar >= curBars.length - 1; mr.title = mr.disabled ? "最後の小節なので後ろへ動かせません" : "選択中の小節を1つ後ろへ動かします"; }
+  for (const el of [editRootEl, editQualityEl, editBassEl])
+    el.title = editable ? "" : "このコード表記はここでは直せません（小節の追加・複製・削除はできます）";
   if (typeof renderRoll === "function") renderRoll();
   const secInput = $("sectionInput");
   if (secInput && document.activeElement !== secInput)
@@ -1006,8 +1030,11 @@ function refreshEditUi() {
   }
   const voicingSel = $("voicingSelect");
   if (voicingSel && voicingSel.value !== curVoicing) voicingSel.value = curVoicing;
-  $("undoBtn").disabled = !editHistory.canUndo;
-  $("redoBtn").disabled = !editHistory.canRedo;
+  const undoBtn = $("undoBtn"), redoBtn = $("redoBtn");
+  undoBtn.disabled = !editHistory.canUndo;
+  redoBtn.disabled = !editHistory.canRedo;
+  undoBtn.title = undoBtn.disabled ? "戻せる編集がまだありません" : "直前の編集を取り消します（Ctrl+Z）";
+  redoBtn.title = redoBtn.disabled ? "やり直せる編集がまだありません" : "取り消した編集をやり直します（Ctrl+Shift+Z）";
 }
 function selectChord(barIdx, slot) {
   selBar = barIdx;
@@ -1240,7 +1267,9 @@ $("rangeCopyBtn").addEventListener("click", () => {
     rangeMelodyClipboard = copyMelodyRange(curMelody, a, b);
     rangeSectionClipboard = copySectionRange(curSections, a, b, curBars.length);
     rangeTempoClipboard = copyTempoRange(curTempoMap, a, b, curBars.length);
-    $("rangePasteBtn").disabled = false;
+    const pasteBtn = $("rangePasteBtn");
+    pasteBtn.disabled = false;
+    pasteBtn.title = "コピーした範囲を選択中の小節の後ろに入れます（元に戻すで戻せます）";
     $("rangeInfo").textContent = `${Math.min(a, b) + 1}〜${Math.max(a, b) + 1}小節目（${rangeClipboard.length}小節、メロディ${rangeMelodyClipboard.length}音）をコピー済み`;
   } catch (err) { setStatus(`✕ コピーできませんでした: ${err?.message ?? err}`, "error"); }
 });
@@ -2119,7 +2148,7 @@ function renderLibrary() {
           + "「▶ 再生」で伴奏再生できます。食い・裏打ちは伴奏パターンの演出設定に従います"
           + "（旧Spaceの専用パターンコードは保存のみで、そのままは鳴りません）。");
         // 次の手順（再生・コードを見る）へ案内する
-        $("nowPlaying")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        $("nowPlaying")?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
       }
     });
     wrap.appendChild(btn);
@@ -2128,14 +2157,30 @@ function renderLibrary() {
 renderLibrary();
 
 $("importTextBtn").addEventListener("click", async () => {
-  const bars = parseChordText($("chordText").value);
-  if (await setSong(bars, Number($("bpmInput").value) || 112, `テキスト取り込み: ${bars.length}小節`)) {
+  const text = $("chordText").value.trim();
+  if (!text) {
+    setStatus("✕ コード進行が空です。例のように貼ってください: | Am7 Dm7 | G7 Cmaj7 |（1小節を | で区切ります）。", "error");
+    $("chordText").focus();
+    return;
+  }
+  const bars = parseChordText(text);
+  if (!bars.length) {
+    setStatus("✕ コードとして読み取れませんでした。Am7・G7・Cmaj7 のような書き方で、| Am7 Dm7 | の形にしてみてください。", "error");
+    $("chordText").focus();
+    return;
+  }
+  const { bpm, fixed } = clampBpm($("bpmInput").value);
+  $("bpmInput").value = bpm;
+  if (await setSong(bars, bpm, `テキスト取り込み: ${bars.length}小節`)) {
+    if (fixed) setStatus(`取り込み完了: ${bars.length}小節。BPMは40〜240の範囲に直して${bpm}にしました。「▶ 再生」で鳴らします。`);
     clearOriginalAudio(); // テキスト取り込みには元音源が無い
     curExportBase = "walzer-song";
   }
 });
 $("bpmInput").addEventListener("change", () => {
-  const newBpm = Number($("bpmInput").value) || 112;
+  const { bpm: newBpm, fixed } = clampBpm($("bpmInput").value, curBpm);
+  $("bpmInput").value = newBpm;
+  if (fixed) setStatus(`BPMは40〜240で入れてください。${newBpm}に直しました。`);
   // シンセ再生中は小節位置を保ったまま新しいBPMで再開
   if (fallbackMode === "synth" && synthPlayer && playing) {
     const info = synthPlayer.positionInfo();

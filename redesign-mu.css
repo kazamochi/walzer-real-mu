@@ -45,3 +45,13 @@ small{line-height:1.6}
 .legendDetails{margin-top:.35rem}
 .legendDetails summary{cursor:pointer;color:#9db8ff;font-size:.88rem;font-weight:700}
 .chord:focus-visible{outline:3px solid #f0c75e;outline-offset:2px}
+
+/* 親切設計の続き (2026-12-23): 読みやすさ・押しやすさ・動きの好み */
+.hint,.legend{color:#b7c0d1}
+.panel>summary small,.steps span{color:#bcc5d6}
+.barToolBtn{min-height:2rem;padding:.3rem .6rem}
+.drumStep,.rollCell{min-height:2rem}
+@media (prefers-reduced-motion: reduce){
+  .bar{transition:none;transform:none}
+  #meter{transition:none}
+}

@@ -214,7 +214,7 @@
 <section class="nowPlaying" id="nowPlaying" aria-label="いまの曲とコード">
   <h2>いまの曲</h2>
   <p id="songInfo">デフォルト曲（8小節 / BPM112）</p>
-  <div id="status">未再生。▶再生を押すとエンジンとサンプルを読み込みます。</div>
+  <div id="status" role="status" aria-live="polite">未再生。▶再生を押すとエンジンとサンプルを読み込みます。</div>
   <div id="counter">小節 – / 8　拍 – <small>ループ 0回目</small></div>
 <div id="meterWrap"><div id="meter"></div></div>
 <div id="meterLabel">音の大きさ：動いていれば音が出ています</div>
@@ -284,7 +284,7 @@ WAV保存は16bit/44.1kHzステレオで、長い曲ほどファイルが大き�
 <label>コード進行テキスト（例: | Am7 Dm7 | G7 Cmaj7 | ／小節番号付きコピペも可）<br>
 <textarea id="chordText" rows="4" style="width:min(720px,92vw)" placeholder="| Am7 Dm7 | G7 Cmaj7 | Fmaj7 Bm7b5 | E7 Am7 |"></textarea></label>
 <button id="importTextBtn" type="button">テキストを取り込む</button>
-<label>BPM <input id="bpmInput" type="number" min="40" max="240" value="112" style="width:6rem;padding:.4rem"></label>
+<label>BPM（曲の速さ、40〜240） <input id="bpmInput" type="number" min="40" max="240" value="112" style="width:6rem;padding:.4rem"> <small style="color:#aab3c5">範囲外の数字は直して、画面で知らせます</small></label>
 <label>楽器 <select id="instrument" style="padding:.45rem">
 <option value="keys">keys（エレピ系）</option><option value="piano">piano</option>
 <option value="pad">pad（ストリングス系）</option><option value="sawtooth">sawtooth</option>
@@ -332,8 +332,8 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <button id="editDeleteBtn" type="button" class="editBtn">選択小節を削除</button>
 <button id="editMoveLeftBtn" type="button" class="editBtn">◀ 小節を前へ</button>
 <button id="editMoveRightBtn" type="button" class="editBtn">小節を後ろへ ▶</button>
-<button id="undoBtn" type="button" disabled>↩ 元に戻す</button>
-<button id="redoBtn" type="button" disabled>↪ やり直す</button>
+<button id="undoBtn" type="button" disabled title="戻せる編集がまだありません">↩ 元に戻す</button>
+<button id="redoBtn" type="button" disabled title="やり直せる編集がまだありません">↪ やり直す</button>
 <small style="color:#aab3c5">Ctrl+Z / Ctrl+Shift+Z でも可</small>
 </div>
 <div class="editRow">
@@ -378,7 +378,7 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <label style="margin:0"><input id="rangeStart" type="number" min="1" value="1"> 小節目〜</label>
 <label style="margin:0"><input id="rangeEnd" type="number" min="1" value="2"> 小節目</label>
 <button id="rangeCopyBtn" type="button" class="editBtn">範囲をコピー</button>
-<button id="rangePasteBtn" type="button" class="editBtn" disabled>選択小節の後ろに貼り付け</button>
+<button id="rangePasteBtn" type="button" class="editBtn" disabled title="先に「範囲をコピー」を押してください">選択小節の後ろに貼り付け</button>
 <button id="rangeDeleteBtn" type="button" class="editBtn">範囲を削除</button>
 <span id="rangeInfo" style="color:#aab3c5;font-size:.9rem"></span>
 </div>
@@ -485,11 +485,16 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <li><strong>リバーブ／ディレイ</strong>：リバーブは部屋の響き、ディレイはやまびこのような繰り返し。</li>
 <li><strong>MIDI</strong>：Cubaseなどの作曲ソフトで開ける、音の指示書のようなファイル。</li>
 <li><strong>解析と演出の違い</strong>：解析は元の曲から読み取った結果、演出は伴奏をそれらしく鳴らすための付け足しです。画面では分けて表示します。</li>
+<li><strong>ルート・種類・ベース音</strong>：Am7ならAがルート（土台の音）、m7が種類（響き方）です。ベース音を別に付けると C/E のような分数コードになります。</li>
+<li><strong>セクション</strong>：Intro・Aメロ・サビなど、曲の部分に付ける名前。付けるとその小節へすぐ飛べます。</li>
+<li><strong>強度</strong>：伴奏の勢い。0.50以上で裏打ちのコードスタブ（短く刻む音）が入ります。</li>
+<li><strong>自動保存／プロジェクト</strong>：どちらもこのブラウザの中だけの保存です。音声・ステムは含まれないので、別の端末では開けません。</li>
+<li><strong>BTC／Demucs解析</strong>：BTCは音声からコードを読み取るモデル、Demucsは曲をドラム・ベース・ボーカルなどに分けるモデルです。どちらも推定なので、外れることがあります。</li>
 </ul></div></details>
 <div id="transport">
-<button id="play">▶ 再生</button>
-<button id="stop" disabled>■ 停止</button>
-<label><input id="autoScroll" type="checkbox" checked> 再生位置へ自動スクロール</label>
+<button id="play" title="いまの曲を再生します（スペースキーでも可）">▶ 再生</button>
+<button id="stop" disabled title="再生中だけ押せます（スペースキーでも可）">■ 停止</button>
+<label title="再生中の小節が見えるよう画面を自動で動かします。手でスクロールすると自動でOFFになります"><input id="autoScroll" type="checkbox" checked> 再生位置へ自動スクロール</label>
 <span id="transportNote">スペースキーでも再生/停止できます</span>
 </div>
 
