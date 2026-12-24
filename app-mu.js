@@ -72,6 +72,19 @@ function clampBpm(raw, fallback = 112) {
   return { bpm, fixed: bpm !== v };
 }
 
+// 小節範囲入力（1始まり）は曲の範囲に収め、逆順は入れ替え、直したか返す
+function clampBarRange(rawA, rawB, barCount) {
+  const n = Math.max(1, Math.floor(Number(barCount)) || 1);
+  const fix = (raw, dflt) => {
+    const v = Math.floor(Number(raw));
+    return Number.isFinite(v) && Number(raw) !== 0
+      ? Math.max(1, Math.min(n, v)) : dflt;
+  };
+  let a = fix(rawA, 1), b = fix(rawB, n);
+  if (a > b) [a, b] = [b, a];
+  const fixed = a !== Number(rawA) || b !== Number(rawB);
+  return { start: a - 1, end: b - 1, fixed };
+}
 // 取り込みで変わる現在曲の状態
 let curBars = CHART.map(([a, b]) => [a, b]);
 let curKui = null; // 原曲の食い判別結果（kui-mu.js）。null=判別なし
@@ -1030,6 +1043,12 @@ function refreshEditUi() {
   }
   const voicingSel = $("voicingSelect");
   if (voicingSel && voicingSel.value !== curVoicing) voicingSel.value = curVoicing;
+  const secClear = $("sectionClearBtn");
+  if (secClear) { secClear.disabled = !curSections[selBar];
+    secClear.title = secClear.disabled ? "この小節にはセクション名が付いていません" : "この小節のセクション名を消します"; }
+  const tempoClear = $("barTempoClearBtn");
+  if (tempoClear) { tempoClear.disabled = !curTempoMap[selBar];
+    tempoClear.title = tempoClear.disabled ? "この小節は基本BPMのままです" : "この小節を基本BPMに戻します"; }
   const undoBtn = $("undoBtn"), redoBtn = $("redoBtn");
   undoBtn.disabled = !editHistory.canUndo;
   redoBtn.disabled = !editHistory.canRedo;
@@ -1166,7 +1185,7 @@ $("editMoveRightBtn").addEventListener("click", () => {
 });
 $("sectionSetBtn").addEventListener("click", () => {
   const label = $("sectionInput").value.trim();
-  if (!label) { setStatus("✕ セクション名を入れてください（例: Intro / Aメロ / サビ）。", "error"); return; }
+  if (!label) { setStatus("✕ セクション名を入れてください（例: Intro / Aメロ / サビ）。", "error"); $("sectionInput").focus(); return; }
   editHistory.push(snapshotForHistory());
   curSections = setSection(curSections, selBar, label, curBars.length);
   buildChart(); refreshEditUi(); saveAutosave();
@@ -1202,8 +1221,8 @@ function renderMixer() {
     row.innerHTML = `<span class="tname">${label}</span>
       <label style="margin:0">音量 <input type="range" min="0" max="1.5" step="0.01" value="${t.volume}" data-mix="volume"></label>
       <label style="margin:0">パン <input type="range" min="-1" max="1" step="0.01" value="${t.pan}" data-mix="pan"></label>
-      <button type="button" class="mixerBtn${t.mute ? " muteOn" : ""}" data-mix="mute">ミュート</button>
-      <button type="button" class="mixerBtn${t.solo ? " soloOn" : ""}" data-mix="solo">ソロ</button>`;
+      <button type="button" class="mixerBtn${t.mute ? " muteOn" : ""}" data-mix="mute" aria-pressed="${!!t.mute}" aria-label="${label}をミュート" title="${label}を消します／戻します">ミュート</button>
+      <button type="button" class="mixerBtn${t.solo ? " soloOn" : ""}" data-mix="solo" aria-pressed="${!!t.solo}" aria-label="${label}だけ鳴らす（ソロ）" title="${label}だけ鳴らします／戻します">ソロ</button>`;
     row.querySelector('[data-mix="volume"]').addEventListener("input", (e) => {
       curMixer[id].volume = Number(e.target.value); saveAutosave();
     });
@@ -1239,6 +1258,8 @@ function renderDrumGrid() {
       btn.textContent = on === 2 ? "強" : step % 4 === 0 ? String(step / 4 + 1) : "・";
       btn.title = `${label} ${Math.floor(step / 4) + 1}拍目${step % 4 ? `+${step % 4}/4` : ""}`
         + (on === 2 ? "（アクセント）" : on ? "（ON）" : "（OFF）");
+      btn.setAttribute("aria-pressed", String(!!on));
+      btn.setAttribute("aria-label", btn.title + "。押すとOFF→ON→アクセント→OFF");
       btn.addEventListener("click", () => {
         curDrumPattern = cycleDrumStep(curDrumPattern, id, step);
         renderDrumGrid(); saveAutosave();
@@ -1259,7 +1280,14 @@ $("transposeUpBtn").addEventListener("click", () =>
   doEdit({ type: "transpose", semitones: 1 }, "全コードを+1半音移調"));
 $("transposeDownBtn").addEventListener("click", () =>
   doEdit({ type: "transpose", semitones: -1 }, "全コードを-1半音移調"));
-const rangeIdx = () => [Number($("rangeStart").value) - 1, Number($("rangeEnd").value) - 1];
+const rangeIdx = () => {
+  const r = clampBarRange($("rangeStart").value, $("rangeEnd").value, curBars.length);
+  $("rangeStart").value = r.start + 1; $("rangeEnd").value = r.end + 1;
+  $("rangeStart").max = curBars.length; $("rangeEnd").max = curBars.length;
+  if (r.fixed) $("rangeInfo").textContent =
+    `小節番号は1〜${curBars.length}で入れてください（${r.start + 1}〜${r.end + 1}小節目に直しました）`;
+  return [r.start, r.end];
+};
 $("rangeCopyBtn").addEventListener("click", () => {
   try {
     const [a, b] = rangeIdx();
@@ -1270,7 +1298,7 @@ $("rangeCopyBtn").addEventListener("click", () => {
     const pasteBtn = $("rangePasteBtn");
     pasteBtn.disabled = false;
     pasteBtn.title = "コピーした範囲を選択中の小節の後ろに入れます（元に戻すで戻せます）";
-    $("rangeInfo").textContent = `${Math.min(a, b) + 1}〜${Math.max(a, b) + 1}小節目（${rangeClipboard.length}小節、メロディ${rangeMelodyClipboard.length}音）をコピー済み`;
+    $("rangeInfo").textContent = `${a + 1}〜${b + 1}小節目（${rangeClipboard.length}小節、メロディ${rangeMelodyClipboard.length}音）をコピー済み`;
   } catch (err) { setStatus(`✕ コピーできませんでした: ${err?.message ?? err}`, "error"); }
 });
 $("rangePasteBtn").addEventListener("click", () => {
@@ -1281,7 +1309,7 @@ $("rangePasteBtn").addEventListener("click", () => {
 $("rangeDeleteBtn").addEventListener("click", () => {
   const [a, b] = rangeIdx();
   doEdit({ type: "deleteRange", start: a, end: b },
-    `${Math.min(a, b) + 1}〜${Math.max(a, b) + 1}小節目を削除`);
+    `${a + 1}〜${b + 1}小節目を削除`);
 });
 $("autosaveClearBtn").addEventListener("click", () => {
   if (!confirm("自動保存を消しますか？\n次に開いた時は、保存していた曲ではなくデフォルト曲から始まります。")) return;
@@ -1335,15 +1363,16 @@ try {
 
 // ---------- A-Bループ／ドラムプリセット／プロジェクト（2026-12-20） ----------
 function readLoopUi() {
+  const r = clampBarRange($("loopStart").value, $("loopEnd").value, curBars.length);
   curLoopRange = normalizeLoopRange({
-    enabled: $("loopEnabled").checked,
-    start: Number($("loopStart").value) - 1,
-    end: Number($("loopEnd").value) - 1,
+    enabled: $("loopEnabled").checked, start: r.start, end: r.end,
   }, curBars.length);
   syncLoopUi(); saveAutosave();
-  setStatus(curLoopRange.enabled
+  const note = r.fixed
+    ? `小節番号は1〜${curBars.length}で入れてください（${r.start + 1}〜${r.end + 1}小節目に直しました）。` : "";
+  setStatus(note + (curLoopRange.enabled
     ? `A-Bループ: ${curLoopRange.start + 1}〜${curLoopRange.end + 1}小節目を繰り返します（簡易シンセ再生と伴奏WAV書き出しに反映。本物エンジン再生・事前描画mp3には未反映です）。再生中なら次の折り返しから効きます。`
-    : "A-BループをOFFにしました（曲全体をループします）。");
+    : "A-BループをOFFにしました（曲全体をループします）。"));
 }
 for (const id of ["loopEnabled", "loopStart", "loopEnd"])
   $(id)?.addEventListener("change", readLoopUi);
@@ -1363,14 +1392,19 @@ syncLoopUi();
 
 // テンポマップ／ボイシング（2026-12-21。シンセ/MIDI/WAVのみ、本物エンジン未反映）
 $("barTempoSetBtn")?.addEventListener("click", () => {
-  const v = Number($("barTempoInput").value);
+  if (!$("barTempoInput").value.trim()) {
+    setStatus("✕ この小節のBPMを入れてください（40〜240。例: 90）。基本に戻す時は「基本BPMに戻す」です。", "error");
+    $("barTempoInput").focus(); return;
+  }
+  const { bpm: v, fixed } = clampBpm($("barTempoInput").value, curBpm);
+  if (fixed) $("barTempoInput").value = v;
   try {
     const next = setBarTempo(curTempoMap, selBar, v, curBars.length);
     editHistory.push(snapshotForHistory());
     curTempoMap = next;
     isDefaultSong = false;
     buildChart(); refreshEditUi(); saveAutosave();
-    setStatus(`テンポマップ: ${selBar + 1}小節目だけBPM${v}にしました（基本BPM${curBpm}）。簡易シンセ再生・MIDI・伴奏WAVに反映されます（本物エンジン再生・元音源同期には未反映）。Undo可。`);
+    setStatus(`${fixed ? "BPMは40〜240で入れてください（直しました）。" : ""}テンポマップ: ${selBar + 1}小節目だけBPM${v}にしました（基本BPM${curBpm}）。簡易シンセ再生・MIDI・伴奏WAVに反映されます（本物エンジン再生・元音源同期には未反映）。Undo可。`);
   } catch (err) { setStatus(`✕ テンポを変更できませんでした: ${err?.message ?? err}`, "error"); }
 });
 $("barTempoClearBtn")?.addEventListener("click", () => {
@@ -1460,12 +1494,13 @@ function renderProjects() {
   }
 }
 $("projectSaveBtn")?.addEventListener("click", () => {
-  const name = $("projectName").value.trim() || curExportBase;
+  const typedName = $("projectName").value.trim();
+  const name = typedName || curExportBase;
   try {
     const list = upsertProject(loadProjects(), name, buildAutosave(currentStateForSave()));
     localStorage.setItem(PROJECTS_KEY, serializeProjects(list));
     renderProjects();
-    setStatus(`プロジェクト「${name}」を保存しました（${curBars.length}小節 / BPM${curBpm}、全${list.length}件。同名は上書き、音声・ステムは含みません）。`);
+    setStatus(`${typedName ? "" : `名前が空だったので「${name}」で保存しました。`}プロジェクト「${name}」を保存しました（${curBars.length}小節 / BPM${curBpm}、全${list.length}件。同名は上書き、音声・ステムは含みません）。`);
   } catch (err) {
     setStatus(`✕ プロジェクトを保存できませんでした: ${err?.message ?? err}（ブラウザの保存容量不足の可能性もあります）`, "error");
   }
@@ -1514,6 +1549,16 @@ function renderRoll() {
   $("rollInfo").textContent =
     `表示範囲${viewNotes.length}音 / 全体${curMelody.length}音 / 表示 ${midiName(rollWindowLow)}〜${midiName(rollWindowLow + 23)}`
     + (viewBars === 4 ? " / 黄色の縦線が小節頭、ドラッグで小節をまたいで移動可" : "");
+  const rollBtnState = (id, disabled, reason, ok) => {
+    const el = $(id); if (!el) return;
+    el.disabled = disabled; el.title = disabled ? reason : ok;
+  };
+  rollBtnState("rollPrevBtn", bar <= 0, "先頭の小節なので前へ行けません", "前の小節を表示します");
+  rollBtnState("rollNextBtn", bar >= curBars.length - 1, "最後の小節なので次へ行けません", "次の小節を表示します");
+  rollBtnState("rollOctDownBtn", rollWindowLow <= ROLL_WINDOWS[0], "表示はいちばん低い窓です", "表示する音域を1オクターブ下げます");
+  rollBtnState("rollOctUpBtn", rollWindowLow >= ROLL_WINDOWS[ROLL_WINDOWS.length - 1], "表示はいちばん高い窓です", "表示する音域を1オクターブ上げます");
+  rollBtnState("rollClearBarBtn", !melodyInBar(curMelody, bar).length, "この小節にメロディがありません", "この小節のメロディを消します（元に戻すで戻せます）");
+  rollBtnState("rollClearAllBtn", !curMelody.length, "メロディがまだありません", "メロディを全部消します（元に戻すで戻せます）");
   grid.innerHTML = "";
   const notesByBar = new Map();
   for (let b = firstBar; b < firstBar + viewBars; b++)
@@ -1541,6 +1586,8 @@ function renderRoll() {
       btn.textContent = step % 4 === 0 ? String(step / 4 + 1) : "・";
       btn.title = `${cellBar + 1}小節目 ${midiName(midi)} ${Math.floor(step / 4) + 1}拍目${step % 4 ? `+${step % 4}/4` : ""}`
         + (head ? "（ドラッグで移動 / Shift+ドラッグで長さ変更）" : "");
+      btn.setAttribute("aria-pressed", String(!!head));
+      btn.setAttribute("aria-label", btn.title + (head ? "。押すと消えます" : "。押すと音を置きます"));
       btn.dataset.bar = String(cellBar);
       btn.dataset.step = String(step);
       btn.dataset.midi = String(midi);
@@ -1667,6 +1714,12 @@ $("tapBtn").addEventListener("click", () => {
     $("tapInfo").textContent = `${tapTimes.length}回タップ（あと数回叩いてください）`;
   }
 });
+// 入力欄でEnter＝隣の実行ボタン（フォームが無いので自分でつなぐ）
+for (const [inputId, btnId] of [["sectionInput", "sectionSetBtn"],
+    ["projectName", "projectSaveBtn"], ["barTempoInput", "barTempoSetBtn"]])
+  $(inputId)?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); $(btnId)?.click(); }
+  });
 syncFxSwingUi();
 renderRoll();
 

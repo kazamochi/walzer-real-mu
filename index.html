@@ -237,7 +237,7 @@
   <label style="display:inline-block;margin:0"><input type="radio" name="playMode" value="original"> 元音源再生（元の曲を流して進行を追う）</label>
 </div>
 <p id="originalInfo" style="font-size:.9rem">元音源: なし（音声ファイルを解析すると、元の曲を流しながら進行を追えます）</p>
-<label>元音源のずれ調整（秒） <input id="offsetInput" type="number" step="0.1" min="-30" max="30" value="0" style="width:6rem;padding:.4rem">
+<label>元音源のずれ調整（秒） <input id="offsetInput" type="number" inputmode="numeric" step="0.1" min="-30" max="30" value="0" style="width:6rem;padding:.4rem">
 <small style="color:#aab3c5">+でチャート表示を進めます。イントロ等で小節頭がずれる時に合わせてください</small></label>
 <div style="margin-top:1rem">
   伴奏の食いパターン:
@@ -284,7 +284,7 @@ WAV保存は16bit/44.1kHzステレオで、長い曲ほどファイルが大き�
 <label>コード進行テキスト（例: | Am7 Dm7 | G7 Cmaj7 | ／小節番号付きコピペも可）<br>
 <textarea id="chordText" rows="4" style="width:min(720px,92vw)" placeholder="| Am7 Dm7 | G7 Cmaj7 | Fmaj7 Bm7b5 | E7 Am7 |"></textarea></label>
 <button id="importTextBtn" type="button">テキストを取り込む</button>
-<label>BPM（曲の速さ、40〜240） <input id="bpmInput" type="number" min="40" max="240" value="112" style="width:6rem;padding:.4rem"> <small style="color:#aab3c5">範囲外の数字は直して、画面で知らせます</small></label>
+<label>BPM（曲の速さ、40〜240） <input id="bpmInput" type="number" inputmode="numeric" min="40" max="240" value="112" style="width:6rem;padding:.4rem"> <small style="color:#aab3c5">範囲外の数字は直して、画面で知らせます</small></label>
 <label>楽器 <select id="instrument" style="padding:.45rem">
 <option value="keys">keys（エレピ系）</option><option value="piano">piano</option>
 <option value="pad">pad（ストリングス系）</option><option value="sawtooth">sawtooth</option>
@@ -375,8 +375,8 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 </div>
 <div class="editRow">
 <strong>範囲:</strong>
-<label style="margin:0"><input id="rangeStart" type="number" min="1" value="1"> 小節目〜</label>
-<label style="margin:0"><input id="rangeEnd" type="number" min="1" value="2"> 小節目</label>
+<label style="margin:0"><input id="rangeStart" type="number" inputmode="numeric" min="1" value="1"> 小節目〜</label>
+<label style="margin:0"><input id="rangeEnd" type="number" inputmode="numeric" min="1" value="2"> 小節目</label>
 <button id="rangeCopyBtn" type="button" class="editBtn">範囲をコピー</button>
 <button id="rangePasteBtn" type="button" class="editBtn" disabled title="先に「範囲をコピー」を押してください">選択小節の後ろに貼り付け</button>
 <button id="rangeDeleteBtn" type="button" class="editBtn">範囲を削除</button>
@@ -385,8 +385,8 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <div class="editRow">
 <strong>A-Bループ:</strong>
 <label style="margin:0"><input id="loopEnabled" type="checkbox"> 有効</label>
-<label style="margin:0"><input id="loopStart" type="number" min="1" value="1"> 小節目〜</label>
-<label style="margin:0"><input id="loopEnd" type="number" min="1" value="8"> 小節目</label>
+<label style="margin:0"><input id="loopStart" type="number" inputmode="numeric" min="1" value="1"> 小節目〜</label>
+<label style="margin:0"><input id="loopEnd" type="number" inputmode="numeric" min="1" value="8"> 小節目</label>
 <button id="loopSetABtn" type="button" class="editBtn">選択小節をAに</button>
 <button id="loopSetBBtn" type="button" class="editBtn">選択小節をBに</button>
 <span id="loopInfo" style="color:#aab3c5;font-size:.9rem"></span>
@@ -394,7 +394,7 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 </div>
 <div class="editRow">
 <strong>テンポマップ:</strong>
-<label style="margin:0">選択小節のBPM <input id="barTempoInput" type="number" min="40" max="240" placeholder="基本BPM"></label>
+<label style="margin:0">選択小節のBPM <input id="barTempoInput" type="number" inputmode="numeric" min="40" max="240" placeholder="基本BPM"></label>
 <button id="barTempoSetBtn" type="button" class="editBtn">この小節だけ変える</button>
 <button id="barTempoClearBtn" type="button" class="editBtn">基本BPMに戻す</button>
 <span id="tempoInfo" style="color:#aab3c5;font-size:.9rem"></span>
@@ -490,6 +490,11 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <li><strong>強度</strong>：伴奏の勢い。0.50以上で裏打ちのコードスタブ（短く刻む音）が入ります。</li>
 <li><strong>自動保存／プロジェクト</strong>：どちらもこのブラウザの中だけの保存です。音声・ステムは含まれないので、別の端末では開けません。</li>
 <li><strong>BTC／Demucs解析</strong>：BTCは音声からコードを読み取るモデル、Demucsは曲をドラム・ベース・ボーカルなどに分けるモデルです。どちらも推定なので、外れることがあります。</li>
+<li><strong>伴奏再生／元音源再生</strong>：伴奏は読み取ったコードを鳴らし直す再生、元音源は元の曲そのものを流す再生です。</li>
+<li><strong>簡易シンセ／本物エンジン</strong>：簡易シンセはこのページの軽い音、本物エンジン（walzerjs）はWalzer本来の音です。ミキサーやメロディは簡易シンセ側だけに効くものがあります。</li>
+<li><strong>スタブ</strong>：コードを短く刻む音。強度0.50以上で裏拍に入ります。</li>
+<li><strong>アクセント</strong>：ドラムのそのマスだけ強く鳴らす印（赤い「強」）。</li>
+<li><strong>カウントイン／メトロノーム</strong>：カウントインは始まる前の4拍の合図、メトロノームは拍ごとのクリックです。どちらも簡易シンセ再生の時だけ効きます。</li>
 </ul></div></details>
 <div id="transport">
 <button id="play" title="いまの曲を再生します（スペースキーでも可）">▶ 再生</button>

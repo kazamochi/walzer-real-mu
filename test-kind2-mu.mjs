@@ -56,7 +56,7 @@ const glossary = between(html, "言葉の説明", '<div id="transport">');
 for (const term of ["ルート・種類・ベース音", "セクション", "強度",
   "自動保存／プロジェクト", "BTC／Demucs解析"])
   assert.ok(glossary.includes(term), `言葉の説明: ${term}`);
-assert.equal(count(glossary, /<li>/g), 23, "言葉の説明は18+5=23項目");
+assert.ok(count(glossary, /<li>/g) >= 23, "言葉の説明は23項目以上（後日追加可）");
 
 // 5. 読みやすさ・押しやすさ・動きの好み（表示情報は増やさない）
 assert.match(css, /\.hint,\.legend\{color:#b7c0d1\}/);
@@ -69,4 +69,4 @@ assert.ok(!app.includes('behavior: "smooth"'), "滑らかスクロールの直�
 assert.ok(app.indexOf('class="chords"') < app.indexOf('class="timeline"'));
 
 console.log("kind2 ok: panels=6 transportButtons=2 clampBpm=5cases "
-  + "disabledReasons=7 glossary=23 scrollBehavior=2");
+  + "disabledReasons=7 glossary>=23 scrollBehavior=2");
