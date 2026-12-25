@@ -268,7 +268,7 @@
 初回のみモデル約176MBを取得し、分離には曲の長さに応じて時間がかかります（長い曲ほど長くかかります）。
 Demucsの重みも研究用データ由来でライセンスが不透明なため、個人利用・非商用の範囲で使ってください。
 分離に失敗した場合は、分離なし解析に自動で切り替わります。</small></label>
-<label>音声ファイルからコード解析<br><input id="audioFile" type="file" accept="audio/*,.m4a,.mp3,.wav,.ogg,.flac,.aac"></label>
+<label>音声ファイルからコード解析<br><input id="audioFile" type="file" title="音声ファイルを選ぶとコード解析が始まります" accept="audio/*,.m4a,.mp3,.wav,.ogg,.flac,.aac"></label>
 <div id="stemBox" style="display:none;margin-top:.8rem;background:#232838;border-radius:.5rem;padding:.7rem .9rem">
 <strong>分解したステム（個別に聴く・保存する）</strong>
 <div id="stemRows" style="margin-top:.4rem"></div>
@@ -294,7 +294,7 @@ WAV保存は16bit/44.1kHzステレオで、長い曲ほどファイルが大き�
 <strong>書き出し（解析結果を持ち出す）</strong>
 <div style="display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.5rem">
 <button id="exportMidiBtn" type="button" class="stemBtn listen">MIDI保存（.mid）</button>
-<button id="exportWavBtn" type="button" class="stemBtn">伴奏WAV保存（簡易シンセ描画）</button>
+<button id="exportWavBtn" type="button" class="stemBtn" title="簡易シンセの音で伴奏WAVを保存します">伴奏WAV保存（簡易シンセ描画）</button>
 <label style="margin:0">WAVループ <select id="wavLoops" style="padding:.45rem">
 <option value="1" selected>1回</option><option value="2">2回</option></select></label>
 <button id="exportWalzerBtn" type="button" class="stemBtn">Walzer形式で保存（.json）</button>
@@ -498,7 +498,7 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 </ul></div></details>
 <div id="transport">
 <button id="play" title="いまの曲を再生します（スペースキーでも可）">▶ 再生</button>
-<button id="stop" disabled title="再生中だけ押せます（スペースキーでも可）">■ 停止</button>
+<button id="stop" disabled title="まだ再生していません。先に「▶ 再生」を押してください">■ 停止</button>
 <label title="再生中の小節が見えるよう画面を自動で動かします。手でスクロールすると自動でOFFになります"><input id="autoScroll" type="checkbox" checked> 再生位置へ自動スクロール</label>
 <span id="transportNote">スペースキーでも再生/停止できます</span>
 </div>

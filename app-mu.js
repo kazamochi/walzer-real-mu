@@ -85,6 +85,23 @@ function clampBarRange(rawA, rawB, barCount) {
   const fixed = a !== Number(rawA) || b !== Number(rawB);
   return { start: a - 1, end: b - 1, fixed };
 }
+// 再生/停止ボタンの押せる状態と理由を、playingに合わせてそろえる。
+// 曲を変えた時（setSong）に再生ボタンを押せないまま残さないため。
+function syncTransportButtons() {
+  playBtn.disabled = playing;
+  stopBtn.disabled = !playing;
+  playBtn.title = playing
+    ? "再生中です。止める時は「■ 停止」を押してください"
+    : "いまの曲を再生します（スペースキーでも可）";
+  stopBtn.title = playing
+    ? "再生を止めます（スペースキーでも可）。続きは「▶ 再生」で再開"
+    : "まだ再生していません。先に「▶ 再生」を押してください";
+}
+// ミキサーのパンの言葉（-1=左端 / 0=中央 / 1=右端）
+function panLabel(v) {
+  const n = Math.round(Math.abs(Number(v) || 0) * 100);
+  return n === 0 ? "中央" : Number(v) < 0 ? `左${n}` : `右${n}`;
+}
 // 取り込みで変わる現在曲の状態
 let curBars = CHART.map(([a, b]) => [a, b]);
 let curKui = null; // 原曲の食い判別結果（kui-mu.js）。null=判別なし
@@ -132,6 +149,15 @@ function currentStateForSave() {
     melody: curMelody, sections: curSections, fx: curFx, swing: curSwing,
     loopRange: curLoopRange, tempoMap: curTempoMap, voicing: curVoicing,
   };
+}
+// 範囲コピペ／A-Bループの小節番号欄に、いまの全小節数を伝える
+function syncRangeUi() {
+  for (const id of ["rangeStart", "rangeEnd", "loopStart", "loopEnd"]) {
+    const el = $(id);
+    if (!el) continue;
+    el.max = curBars.length;
+    el.title = `1〜${curBars.length}小節目で入れてください（全${curBars.length}小節）`;
+  }
 }
 function syncLoopUi() {
   curLoopRange = normalizeLoopRange(curLoopRange, curBars.length);
@@ -208,7 +234,7 @@ function buildChart() {
     <div class="barNo">${i + 1}小節目</div>${sectionLabel ? `<span class="sectionBadge"></span>` : ""}${curTempoMap[i] ? `<span class="tempoBadge">BPM${curTempoMap[i]}</span>` : ""}<span class="barTools">
       <button type="button" class="barToolBtn" data-bar-action="insert" aria-label="${i + 1}小節目の後ろに小節を追加" title="この小節の後ろに小節を追加">＋追加</button>
       <button type="button" class="barToolBtn" data-bar-action="duplicate" aria-label="${i + 1}小節目を複製" title="この小節を複製">複製</button>
-      <button type="button" class="barToolBtn" data-bar-action="delete" aria-label="${i + 1}小節目を削除（元に戻すで戻せます）" title="この小節を削除"
+      <button type="button" class="barToolBtn" data-bar-action="delete" aria-label="${i + 1}小節目を削除（元に戻すで戻せます）" title="${curBars.length <= 1 ? "最後の1小節は削除できません" : "この小節を削除（元に戻すで戻せます）"}"
         ${curBars.length <= 1 ? "disabled" : ""}>削除</button>
     </span>
     <div class="chords">${chordHtml}
@@ -545,8 +571,7 @@ async function pauseCurrent() {
 stopBtn.addEventListener("click", async () => {
   await pauseCurrent();
   setStatus("■ 停止中。「▶ 再生」で続きから再開します。");
-  playBtn.disabled = false;
-  stopBtn.disabled = true;
+  syncTransportButtons();
 });
 
 // ---------- いつでも止められる操作（下部固定バー＋スペースキー） ----------
@@ -1028,6 +1053,8 @@ function refreshEditUi() {
       btn.type = "button";
       btn.className = "editBtn";
       btn.textContent = `${label}（${bar + 1}小節目）`;
+      btn.title = `${bar + 1}小節目「${label}」へ移動します`;
+      btn.setAttribute("aria-label", `${bar + 1}小節目「${label}」へ移動`);
       btn.addEventListener("click", () => selectChord(bar, 0));
       jump.appendChild(btn);
     }
@@ -1049,6 +1076,7 @@ function refreshEditUi() {
   const tempoClear = $("barTempoClearBtn");
   if (tempoClear) { tempoClear.disabled = !curTempoMap[selBar];
     tempoClear.title = tempoClear.disabled ? "この小節は基本BPMのままです" : "この小節を基本BPMに戻します"; }
+  syncRangeUi();
   const undoBtn = $("undoBtn"), redoBtn = $("redoBtn");
   undoBtn.disabled = !editHistory.canUndo;
   redoBtn.disabled = !editHistory.canRedo;
@@ -1219,15 +1247,27 @@ function renderMixer() {
     const row = document.createElement("div");
     row.className = "mixerRow";
     row.innerHTML = `<span class="tname">${label}</span>
-      <label style="margin:0">音量 <input type="range" min="0" max="1.5" step="0.01" value="${t.volume}" data-mix="volume"></label>
-      <label style="margin:0">パン <input type="range" min="-1" max="1" step="0.01" value="${t.pan}" data-mix="pan"></label>
+      <label style="margin:0">音量 <input type="range" min="0" max="1.5" step="0.01" value="${t.volume}" data-mix="volume" aria-label="${label}の音量"> <span data-mix="volumeVal">${Math.round(t.volume * 100)}%</span></label>
+      <label style="margin:0">パン <input type="range" min="-1" max="1" step="0.01" value="${t.pan}" data-mix="pan" aria-label="${label}のパン（左・中央・右）"> <span data-mix="panVal">${panLabel(t.pan)}</span></label>
       <button type="button" class="mixerBtn${t.mute ? " muteOn" : ""}" data-mix="mute" aria-pressed="${!!t.mute}" aria-label="${label}をミュート" title="${label}を消します／戻します">ミュート</button>
       <button type="button" class="mixerBtn${t.solo ? " soloOn" : ""}" data-mix="solo" aria-pressed="${!!t.solo}" aria-label="${label}だけ鳴らす（ソロ）" title="${label}だけ鳴らします／戻します">ソロ</button>`;
-    row.querySelector('[data-mix="volume"]').addEventListener("input", (e) => {
-      curMixer[id].volume = Number(e.target.value); saveAutosave();
+    const volEl = row.querySelector('[data-mix="volume"]');
+    const panEl = row.querySelector('[data-mix="pan"]');
+    volEl.setAttribute("aria-valuetext", `${Math.round(t.volume * 100)}%`);
+    panEl.setAttribute("aria-valuetext", panLabel(t.pan));
+    volEl.addEventListener("input", (e) => {
+      curMixer[id].volume = Number(e.target.value);
+      row.querySelector('[data-mix="volumeVal"]').textContent =
+        `${Math.round(curMixer[id].volume * 100)}%`;
+      e.target.setAttribute("aria-valuetext",
+        `${Math.round(curMixer[id].volume * 100)}%`);
+      saveAutosave();
     });
-    row.querySelector('[data-mix="pan"]').addEventListener("input", (e) => {
-      curMixer[id].pan = Number(e.target.value); saveAutosave();
+    panEl.addEventListener("input", (e) => {
+      curMixer[id].pan = Number(e.target.value);
+      row.querySelector('[data-mix="panVal"]').textContent = panLabel(curMixer[id].pan);
+      e.target.setAttribute("aria-valuetext", panLabel(curMixer[id].pan));
+      saveAutosave();
     });
     row.querySelector('[data-mix="mute"]').addEventListener("click", () => {
       curMixer[id].mute = !curMixer[id].mute;
@@ -1796,11 +1836,14 @@ function setStems(newStems) {
     listenBtn.type = "button"; listenBtn.className = "stemBtn listen";
     listenBtn.textContent = "▶聴く";
     listenBtn.title = `${STEM_LABELS[name]}だけをすぐ再生`;
+    listenBtn.setAttribute("aria-label", `${STEM_LABELS[name]}だけをすぐ再生`);
     listenBtn.addEventListener("click", () => playStemSolo(name));
     const soloBtn = document.createElement("button");
     soloBtn.type = "button"; soloBtn.className = "stemBtn";
     soloBtn.textContent = "ソロ";
     soloBtn.setAttribute("aria-pressed", "false");
+    soloBtn.title = `${STEM_LABELS[name]}だけ鳴らします／戻します`;
+    soloBtn.setAttribute("aria-label", `${STEM_LABELS[name]}だけ鳴らす（ソロ）`);
     soloBtn.addEventListener("click", () => {
       if (stemSolo.has(name)) stemSolo.delete(name);
       else { stemSolo.add(name); stemMuted.delete(name); }
@@ -1810,6 +1853,8 @@ function setStems(newStems) {
     muteBtn.type = "button"; muteBtn.className = "stemBtn";
     muteBtn.textContent = "ミュート";
     muteBtn.setAttribute("aria-pressed", "false");
+    muteBtn.title = `${STEM_LABELS[name]}を消します／戻します`;
+    muteBtn.setAttribute("aria-label", `${STEM_LABELS[name]}をミュート`);
     muteBtn.addEventListener("click", () => {
       if (stemMuted.has(name)) stemMuted.delete(name);
       else { stemMuted.add(name); stemSolo.delete(name); }
@@ -1819,6 +1864,7 @@ function setStems(newStems) {
     dlBtn.type = "button"; dlBtn.className = "stemBtn";
     dlBtn.textContent = "WAV保存";
     dlBtn.title = `${STEM_LABELS[name]}だけをWAVで保存`;
+    dlBtn.setAttribute("aria-label", `${STEM_LABELS[name]}だけをWAVで保存`);
     dlBtn.addEventListener("click", () => downloadStemWav(name));
     row.append(nameEl, listenBtn, soloBtn, muteBtn, dlBtn);
     box.appendChild(row);
@@ -2007,6 +2053,8 @@ $("exportWavBtn").addEventListener("click", async () => {
     const plan = wavRenderPlan({ barCount: wavBars, bpm: curBpm, loops,
       barBpms: wavSeq.map((i) => bpmForBar(curTempoMap, i, curBpm)) });
     btn.disabled = true;
+    btn.title = "伴奏WAVを描画中です。終わるまで待ってください";
+    btn.setAttribute("aria-busy", "true");
     setStatus(`伴奏WAVを描画中…（${curLoopRange.enabled ? `A-B ${curLoopRange.start + 1}〜${curLoopRange.end + 1}小節目の` : ""}${wavBars}小節×${loops}ループ / BPM${curBpm} / 約${plan.durationSec.toFixed(1)}秒 / 約${(plan.approxBytes / 1048576).toFixed(1)}MB）`);
     const offline = new OfflineAudioContext(2, plan.frames, 44100);
     const renderer = createSynthPlayer(offline, () => ({
@@ -2032,6 +2080,8 @@ $("exportWavBtn").addEventListener("click", async () => {
     setStatus(`✕ 伴奏WAV書き出しに失敗しました: ${err?.message ?? err}`, "error");
   } finally {
     btn.disabled = false;
+    btn.title = "簡易シンセの音で伴奏WAVを保存します";
+    btn.removeAttribute("aria-busy");
   }
 });
 function chordTextForExport() {
@@ -2142,6 +2192,7 @@ async function setSong(bars, bpm, info, kui = null) {
   if (fallbackMode === "mp3") fallbackMode = null; // mp3はデフォルト曲専用
   buildChart();
   refreshEditUi();
+  syncTransportButtons(); // 再生中に曲を変えても「▶ 再生」を押せる状態に戻す
   saveAutosave();
   setStatus(`取り込み完了: ${bars.length}小節 / BPM${bpm}。「▶ 再生」で鳴らします（元音源モードなら元の曲で追えます）。`);
   return true;
@@ -2248,10 +2299,20 @@ $("bpmInput").addEventListener("change", () => {
   saveAutosave();
 });
 $("instrument").addEventListener("change", (e) => { curInstrument = e.target.value; loaded = false; saveAutosave(); });
+let analysisBusy = false; // 解析中の二重実行で結果が競合しないように
 $("audioFile").addEventListener("change", async (e) => {
   const file = e.target.files[0];
   e.target.value = ""; // 同じファイルを選び直しても再実行できるように
   if (!file) return;
+  if (analysisBusy) {
+    setStatus("解析中です。終わってから次のファイルを選んでください。", "loading");
+    return;
+  }
+  analysisBusy = true;
+  const fileEl = $("audioFile"), demucsEl = $("useDemucs");
+  fileEl.disabled = true;
+  fileEl.title = "解析中です。終わるまで次のファイルは選べません";
+  if (demucsEl) demucsEl.disabled = true;
   const fmtMB = (n) => `${(n / 1048576).toFixed(1)}MB`;
   const fileInfo = `${file.name}（${file.type || "MIME不明"}, ${fmtMB(file.size)}）`;
   let stage = "ファイル読み込み";
@@ -2400,5 +2461,10 @@ $("audioFile").addEventListener("change", async (e) => {
   } catch (err) {
     console.error(err);
     setStatus(`✕ 解析エラー（段階: ${stage}）\n${detail}\n${err?.message ?? err}`, "error");
+  } finally {
+    analysisBusy = false;
+    fileEl.disabled = false;
+    fileEl.title = "音声ファイルを選ぶとコード解析が始まります";
+    if (demucsEl) demucsEl.disabled = false;
   }
 });

@@ -48,7 +48,7 @@ for (const phrase of [
 // 3. 状態表示は読み上げ対象、固定バー各部に説明 title
 assert.ok(html.includes('<div id="status" role="status" aria-live="polite">'));
 assert.ok(transport.includes('title="いまの曲を再生します'));
-assert.ok(transport.includes('title="再生中だけ押せます'));
+assert.ok(transport.includes('title="まだ再生していません'));
 assert.ok(transport.includes("手でスクロールすると自動でOFFになります"));
 
 // 4. 言葉の説明に、パネルで使う言葉を5項目追加（折りたたみ内のみ）
