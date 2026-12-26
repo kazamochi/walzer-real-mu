@@ -97,6 +97,19 @@ function syncTransportButtons() {
     ? "再生を止めます（スペースキーでも可）。続きは「▶ 再生」で再開"
     : "まだ再生していません。先に「▶ 再生」を押してください";
 }
+// 0〜1のつまみは%で見せる（0.70より70%の方が勢いが伝わる）
+function percentLabel(v) {
+  const n = Math.max(0, Math.min(1, Number(v) || 0));
+  return `${Math.round(n * 100)}%`;
+}
+function intensityLabel(v) {
+  return `${percentLabel(v)}（裏打ちスタブ${Number(v) >= 0.5 ? "入り" : "なし"}）`;
+}
+function syncIntensityUi() {
+  const v = Number(slider.value);
+  ival.textContent = intensityLabel(v);
+  slider.setAttribute("aria-valuetext", `強度 ${intensityLabel(v)}`);
+}
 // ミキサーのパンの言葉（-1=左端 / 0=中央 / 1=右端）
 function panLabel(v) {
   const n = Math.round(Math.abs(Number(v) || 0) * 100);
@@ -301,9 +314,10 @@ let stemRowEls = {}; // name -> {row, soloBtn, muteBtn}
 // position() は約42ms間隔で更新されるので、間を補間する
 let anchor = { pos: 0, at: 0 };
 
+syncIntensityUi();
 slider.addEventListener("input", () => {
   const v = Number(slider.value);
-  ival.textContent = v.toFixed(2);
+  syncIntensityUi();
   if (player) player.setIntensity(v);
   saveAutosave();
 });
@@ -328,7 +342,7 @@ async function startFallback(reason) {
     fallbackMode = "mp3"; playing = true;
     stopBtn.disabled = false;
     $("meterLabel").textContent = "フォールバック再生中（事前描画mp3）のためレベルメーターは表示しません";
-    setStatus("▶ 再生中（フォールバックmp3）。このブラウザでは AudioWorklet 登録が完了しなかったため、本物のWalzerエンジンで事前に描画した同じ曲（2ループ入りmp3）を再生しています。コードチャートは同期します。強度スライダーと食いパターン切替は効きません（強度0.70・全小節食い入りで描画済み）。", "playing");
+    setStatus("▶ 再生中（フォールバックmp3）。このブラウザでは AudioWorklet 登録が完了しなかったため、本物のWalzerエンジンで事前に描画した同じ曲（2ループ入りmp3）を再生しています。コードチャートは同期します。強度スライダーと食いパターン切替は効きません（強度70%・全小節食い入りで描画済み）。", "playing");
   } else {
     synthPlayer ??= createSynthPlayer(audioCtx, () => ({
       bars: curBars, bpm: curBpm,
@@ -349,7 +363,7 @@ async function startFallback(reason) {
       `▶ 再生中（フォールバック・簡易シンセ / ${curBars.length}小節ループ / BPM${curBpm}）。` +
         `このブラウザでは AudioWorklet 登録が完了しなかったため、本物エンジンではなく` +
         `WebAudioの簡易シンセで取り込んだ進行を鳴らしています。食いは判別結果に基づく伴奏パターンで、裏打ちと合わせて演出です（解析結果そのものではありません）。` +
-        `強度スライダー（0.50以上で裏打ちスタブ）も効きます。` +
+        `強度スライダー（50%以上で裏打ちスタブ）も効きます。` +
         (reason ? `\nエンジン失敗理由: ${reason}` : ""),
       "playing",
     );
@@ -795,7 +809,33 @@ function stopVisuals() {
 
 
 // ---------- 元音源（解析した元の曲） ----------
-function clearOriginalAudio() {
+// 元音源が無いのに元音源モードを選べて、再生で初めて弾かれる迷いをなくす。
+// 無くなったら伴奏モードへ戻し、ずれ調整も止めて理由をtitleで出す。
+function syncOriginalAvailability() {
+  const has = !!(originalAudio || stemBuffers);
+  const radio = $("playModeOriginal");
+  if (radio) {
+    radio.disabled = !has;
+    radio.title = has
+      ? "元の曲を流しながらコード進行を追います"
+      : "元音源がありません。先に音声ファイルを解析してください";
+  }
+  const off = $("offsetInput");
+  if (off) {
+    off.disabled = !has;
+    off.title = has
+      ? "小節頭がずれる時に、チャート表示を秒単位で進め／遅らせます"
+      : "元音源を解析すると、ずれ調整が使えます";
+  }
+  if (!has && playMode === "original") {
+    playMode = "accomp";
+    document.querySelectorAll('input[name="playMode"]').forEach((r) => {
+      r.checked = r.value === "accomp";
+    });
+  }
+  return has;
+}
+function clearOriginalAudio(keepPlayMode = false) {
   clearStems();
   $("compareBox").style.display = "none";
   if (originalAudio) originalAudio.pause();
@@ -803,9 +843,10 @@ function clearOriginalAudio() {
   originalAudio = null; originalUrl = null; originalName = "";
   originalPlaying = false;
   $("originalInfo").textContent = "元音源: なし（音声ファイルを解析すると、元の曲を流しながら進行を追えます）";
+  if (!keepPlayMode) syncOriginalAvailability();
 }
 function setOriginalAudio(file, durationSec) {
-  clearOriginalAudio();
+  clearOriginalAudio(true); // 入れ替えの途中で伴奏モードへ戻さない
   originalUrl = URL.createObjectURL(file);
   originalAudio = new Audio(originalUrl);
   originalName = file.name;
@@ -818,7 +859,9 @@ function setOriginalAudio(file, durationSec) {
   });
   $("originalInfo").textContent =
     `元音源: ${file.name}（${durationSec.toFixed(1)}秒）。再生モードを「元音源再生」にすると、元の曲に合わせてチャートが進みます。`;
+  syncOriginalAvailability();
 }
+syncOriginalAvailability();
 
 // 再生モード切替（伴奏 ⇄ 元音源）。再生中なら止めてから切り替える。
 document.querySelectorAll('input[name="playMode"]').forEach((radio) => {
@@ -1380,7 +1423,7 @@ function applySavedState(saved) {
   $("bpmInput").value = saved.bpm;
   $("instrument").value = saved.instrument;
   slider.value = saved.intensity;
-  ival.textContent = saved.intensity.toFixed(2);
+  syncIntensityUi();
   document.querySelectorAll('input[name="kuiMode"]').forEach((radio) => {
     radio.checked = radio.value === kuiMode;
   });
@@ -1470,6 +1513,8 @@ function renderDrumPresets() {
     btn.type = "button";
     btn.className = "editBtn";
     btn.textContent = p.label;
+    btn.title = `ドラムパターンを「${p.label}」にします（いまのパターンは上書きされ、元に戻せません）`;
+    btn.setAttribute("aria-label", btn.title);
     btn.addEventListener("click", () => {
       if (!confirm(`ドラムパターンを「${p.label}」にしますか？\nいまのパターンは上書きされ、元に戻せません。`)) return;
       curDrumPattern = drumPresetPattern(p.id);
@@ -1507,6 +1552,8 @@ function renderProjects() {
     label.textContent = `${p.name}${meta}`;
     const loadBtn = document.createElement("button");
     loadBtn.type = "button"; loadBtn.className = "editBtn"; loadBtn.textContent = "読み込む";
+    loadBtn.title = `プロジェクト「${p.name}」${meta}を読み込みます（音声・ステムは含まれていません）`;
+    loadBtn.setAttribute("aria-label", loadBtn.title);
     loadBtn.addEventListener("click", async () => {
       try {
         if (playing) await pauseCurrent();
@@ -1520,6 +1567,8 @@ function renderProjects() {
     });
     const delBtn = document.createElement("button");
     delBtn.type = "button"; delBtn.className = "editBtn"; delBtn.textContent = "削除";
+    delBtn.title = `プロジェクト「${p.name}」を削除します（元に戻せません）`;
+    delBtn.setAttribute("aria-label", delBtn.title);
     delBtn.addEventListener("click", () => {
       if (!confirm(`プロジェクト「${p.name}」を削除しますか？\n元に戻せません。`)) return;
       try {
@@ -1552,9 +1601,15 @@ function syncFxSwingUi() {
   const r = $("fxReverb"), d = $("fxDelay"), sw = $("swingRange");
   if (!r) return;
   r.value = curFx.reverb; d.value = curFx.delay; sw.value = curSwing;
-  $("fxReverbVal").textContent = curFx.reverb.toFixed(2);
-  $("fxDelayVal").textContent = curFx.delay.toFixed(2);
-  $("swingVal").textContent = curSwing.toFixed(2);
+  $("fxReverbVal").textContent = percentLabel(curFx.reverb);
+  $("fxDelayVal").textContent = percentLabel(curFx.delay);
+  $("swingVal").textContent = percentLabel(curSwing);
+  r.setAttribute("aria-label", "リバーブ（部屋の響き）の量");
+  r.setAttribute("aria-valuetext", `リバーブ ${percentLabel(curFx.reverb)}`);
+  d.setAttribute("aria-label", "ディレイ（やまびこ）の量");
+  d.setAttribute("aria-valuetext", `ディレイ ${percentLabel(curFx.delay)}`);
+  sw.setAttribute("aria-label", "スウィング（跳ねるリズム）の量");
+  sw.setAttribute("aria-valuetext", `スウィング ${percentLabel(curSwing)}`);
 }
 function previewNote(midi) {
   try {
@@ -1872,6 +1927,7 @@ function setStems(newStems) {
   }
   $("stemBox").style.display = "block";
   applyStemGains();
+  syncOriginalAvailability();
   // newStems の配列はAudioBufferへコピー済み。呼び出し側の参照が切れれば解放される
   // （曲全体分を配列とAudioBufferの両方で持たない）。
 }
@@ -2213,6 +2269,8 @@ function renderLibrary() {
     btn.className = "stemBtn" + (album.id === curAlbum ? " listen" : "");
     btn.setAttribute("aria-pressed", String(album.id === curAlbum));
     btn.textContent = `${album.label}（${count}曲）`;
+    btn.title = `アルバム「${album.label}」の曲一覧を表示します（${count}曲）`;
+    btn.setAttribute("aria-label", btn.title);
     btn.addEventListener("click", () => { curAlbum = album.id; renderLibrary(); });
     btnWrap.appendChild(btn);
   }
@@ -2233,6 +2291,8 @@ function renderLibrary() {
     btn.innerHTML = `<strong></strong><br><small>${meta}</small>${origin}`
       + `<br><small style="color:#aab3c5">${song.bars.map((b) => b[0]).join(" → ")}</small>`;
     btn.querySelector("strong").textContent = song.name;
+    btn.title = `「${song.name}」を読み込んで「いまの曲」へ移動します（${song.bars.length}小節 / BPM${song.bpm}）`;
+    btn.setAttribute("aria-label", btn.title);
     btn.addEventListener("click", async () => {
       const info = `${ALBUMS.find((a) => a.id === song.album)?.label ?? song.album}: ${song.name}`
         + `（${song.bars.length}小節 / BPM${song.bpm}）`;
@@ -2244,7 +2304,7 @@ function renderLibrary() {
         curExportBase = song.id;
         if (typeof song.intensity === "number") {
           slider.value = song.intensity;
-          ival.textContent = song.intensity.toFixed(2);
+          syncIntensityUi();
         }
         $("libraryInfo").textContent =
           `${song.name}${song.roman ? `（${song.roman}）` : ""} ${song.desc}`;

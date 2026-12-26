@@ -234,10 +234,10 @@
 <div class="panelBody"><div style="margin-top:1rem">
   再生モード:
   <label style="display:inline-block;margin:0 .8rem 0 .4rem"><input type="radio" name="playMode" value="accomp" checked> 伴奏再生（解析した進行を鳴らす）</label>
-  <label style="display:inline-block;margin:0"><input type="radio" name="playMode" value="original"> 元音源再生（元の曲を流して進行を追う）</label>
+  <label style="display:inline-block;margin:0"><input id="playModeOriginal" type="radio" name="playMode" value="original" disabled title="元音源がありません。先に音声ファイルを解析してください"> 元音源再生（元の曲を流して進行を追う）</label>
 </div>
 <p id="originalInfo" style="font-size:.9rem">元音源: なし（音声ファイルを解析すると、元の曲を流しながら進行を追えます）</p>
-<label>元音源のずれ調整（秒） <input id="offsetInput" type="number" inputmode="numeric" step="0.1" min="-30" max="30" value="0" style="width:6rem;padding:.4rem">
+<label>元音源のずれ調整（秒） <input id="offsetInput" type="number" inputmode="numeric" step="0.1" min="-30" max="30" value="0" disabled title="元音源を解析すると、ずれ調整が使えます" style="width:6rem;padding:.4rem">
 <small style="color:#aab3c5">+でチャート表示を進めます。イントロ等で小節頭がずれる時に合わせてください</small></label>
 <div style="margin-top:1rem">
   伴奏の食いパターン:
@@ -246,8 +246,8 @@
   <label style="display:inline-block;margin:0"><input type="radio" name="kuiMode" value="off"> OFF</label>
   <small style="color:#aab3c5">※食いは解析結果そのものではなく伴奏の演出です。判別が無い曲（テキスト取り込み等）では「判別結果に従う」は食いなしになります</small>
 </div>
-<label>強度（intensity）: <span id="ival">0.70</span>（0.50以上で裏打ちスタブが入ります）<br>
-<input id="intensity" type="range" min="0" max="1" step="0.01" value="0.7"></label>
+<label>強度: <span id="ival">70%（裏打ちスタブ入り）</span>（50%以上で裏打ちスタブが入ります）<br>
+<input id="intensity" type="range" min="0" max="1" step="0.01" value="0.7" aria-label="強度" title="伴奏の勢い。50%以上で裏打ちスタブが入ります"></label>
 <div style="margin-top:1rem">
   <label style="display:inline-block;margin:0 .8rem 0 0"><input id="metronome" type="checkbox"> メトロノーム（拍ごとにクリック）</label>
   <label style="display:inline-block;margin:0"><input id="countIn" type="checkbox"> カウントイン1小節（始まる前に4拍数える）</label>
@@ -273,8 +273,8 @@ Demucsの重みも研究用データ由来でライセンスが不透明なた�
 <strong>分解したステム（個別に聴く・保存する）</strong>
 <div id="stemRows" style="margin-top:.4rem"></div>
 <div class="stemFooter">
-<button id="stemPlayAllBtn" type="button" class="stemBtn listen">▶ 全ステム再生</button>
-<button id="stemMixDownloadBtn" type="button" class="stemBtn">いま鳴る組み合わせをWAV保存</button>
+<button id="stemPlayAllBtn" type="button" class="stemBtn listen" title="ソロ／ミュートを解除して、全ステムを再生します">▶ 全ステム再生</button>
+<button id="stemMixDownloadBtn" type="button" class="stemBtn" title="いま鳴るステムの組み合わせだけをWAVで保存します（例: ボーカルなし＝カラオケ版）">いま鳴る組み合わせをWAV保存</button>
 </div>
 <small style="color:#aab3c5">「▶聴く」で解析後すぐそのステムだけ再生します（元音源モードに自動で切り替わります）。
 ソロ＝そのステムだけ／ミュート＝そのステムを消す（再生中にも切替可。例: ボーカルをミュートすればカラオケ版）。
@@ -293,15 +293,15 @@ WAV保存は16bit/44.1kHzステレオで、長い曲ほどファイルが大き�
 <div id="exportBox" style="margin-top:.8rem;background:#232838;border-radius:.5rem;padding:.7rem .9rem">
 <strong>書き出し（解析結果を持ち出す）</strong>
 <div style="display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.5rem">
-<button id="exportMidiBtn" type="button" class="stemBtn listen">MIDI保存（.mid）</button>
+<button id="exportMidiBtn" type="button" class="stemBtn listen" title="Cubase等で開けるMIDI（.mid）を保存します。コード・ベース・ドラム・メロディ入り">MIDI保存（.mid）</button>
 <button id="exportWavBtn" type="button" class="stemBtn" title="簡易シンセの音で伴奏WAVを保存します">伴奏WAV保存（簡易シンセ描画）</button>
-<label style="margin:0">WAVループ <select id="wavLoops" style="padding:.45rem">
+<label style="margin:0">WAVループ <select id="wavLoops" title="伴奏WAVに曲を何回繰り返して入れるか" style="padding:.45rem">
 <option value="1" selected>1回</option><option value="2">2回</option></select></label>
-<button id="exportWalzerBtn" type="button" class="stemBtn">Walzer形式で保存（.json）</button>
-<button id="exportTextCopyBtn" type="button" class="stemBtn">コード進行テキストをコピー</button>
-<button id="exportTextBtn" type="button" class="stemBtn">コード進行テキスト保存（.txt）</button>
+<button id="exportWalzerBtn" type="button" class="stemBtn" title="このページで読み戻せるWalzer形式（.json）を保存します。音声・ステムは入りません">Walzer形式で保存（.json）</button>
+<button id="exportTextCopyBtn" type="button" class="stemBtn" title="コード進行をテキストでコピーします。テキスト取り込み欄に貼れば読み戻せます">コード進行テキストをコピー</button>
+<button id="exportTextBtn" type="button" class="stemBtn" title="コード進行をテキストファイル（.txt）で保存します">コード進行テキスト保存（.txt）</button>
 <label style="margin:0">Walzer形式を読み込む
-<input id="importWalzerFile" type="file" accept=".json,application/json"></label>
+<input id="importWalzerFile" type="file" accept=".json,application/json" title="保存したWalzer形式（.json）を選ぶと読み込みます"></label>
 </div>
 <small style="color:#aab3c5">MIDIはCubase等で開ける標準形式（コード／ベース／ドラムの3トラック＋テンポ・拍子・小節マーカー）。
 食い判別を反映し、食ってる小節は次コードが前倒しで入ります。ベースは、ステム分離できていればベースステムから音高推定した実音寄り、
@@ -449,12 +449,12 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <div id="rollGrid" class="rollGrid"></div>
 <div class="editRow">
 <strong>エフェクト（簡易シンセのみ）:</strong>
-<label style="margin:0">リバーブ <input id="fxReverb" type="range" min="0" max="1" step="0.01" value="0.25"> <span id="fxReverbVal">0.25</span></label>
-<label style="margin:0">ディレイ（付点8分） <input id="fxDelay" type="range" min="0" max="1" step="0.01" value="0"> <span id="fxDelayVal">0.00</span></label>
+<label style="margin:0">リバーブ <input id="fxReverb" type="range" min="0" max="1" step="0.01" value="0.25"> <span id="fxReverbVal">25%</span></label>
+<label style="margin:0">ディレイ（付点8分） <input id="fxDelay" type="range" min="0" max="1" step="0.01" value="0"> <span id="fxDelayVal">0%</span></label>
 </div>
 <div class="editRow">
 <strong>スウィング:</strong>
-<label style="margin:0"><input id="swingRange" type="range" min="0" max="1" step="0.01" value="0"> <span id="swingVal">0.00</span></label>
+<label style="margin:0"><input id="swingRange" type="range" min="0" max="1" step="0.01" value="0"> <span id="swingVal">0%</span></label>
 <small style="color:#aab3c5">8分裏（ドラム/スタブ/ベース/メロディ）を遅らせます。1.00で三連符の裏。コードチェンジと食いは動かしません。簡易シンセとMIDIに反映。</small>
 </div>
 <div class="editRow">
@@ -487,12 +487,12 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <li><strong>解析と演出の違い</strong>：解析は元の曲から読み取った結果、演出は伴奏をそれらしく鳴らすための付け足しです。画面では分けて表示します。</li>
 <li><strong>ルート・種類・ベース音</strong>：Am7ならAがルート（土台の音）、m7が種類（響き方）です。ベース音を別に付けると C/E のような分数コードになります。</li>
 <li><strong>セクション</strong>：Intro・Aメロ・サビなど、曲の部分に付ける名前。付けるとその小節へすぐ飛べます。</li>
-<li><strong>強度</strong>：伴奏の勢い。0.50以上で裏打ちのコードスタブ（短く刻む音）が入ります。</li>
+<li><strong>強度</strong>：伴奏の勢い。50%以上で裏打ちのコードスタブ（短く刻む音）が入ります。</li>
 <li><strong>自動保存／プロジェクト</strong>：どちらもこのブラウザの中だけの保存です。音声・ステムは含まれないので、別の端末では開けません。</li>
 <li><strong>BTC／Demucs解析</strong>：BTCは音声からコードを読み取るモデル、Demucsは曲をドラム・ベース・ボーカルなどに分けるモデルです。どちらも推定なので、外れることがあります。</li>
 <li><strong>伴奏再生／元音源再生</strong>：伴奏は読み取ったコードを鳴らし直す再生、元音源は元の曲そのものを流す再生です。</li>
 <li><strong>簡易シンセ／本物エンジン</strong>：簡易シンセはこのページの軽い音、本物エンジン（walzerjs）はWalzer本来の音です。ミキサーやメロディは簡易シンセ側だけに効くものがあります。</li>
-<li><strong>スタブ</strong>：コードを短く刻む音。強度0.50以上で裏拍に入ります。</li>
+<li><strong>スタブ</strong>：コードを短く刻む音。強度50%以上で裏拍に入ります。</li>
 <li><strong>アクセント</strong>：ドラムのそのマスだけ強く鳴らす印（赤い「強」）。</li>
 <li><strong>カウントイン／メトロノーム</strong>：カウントインは始まる前の4拍の合図、メトロノームは拍ごとのクリックです。どちらも簡易シンセ再生の時だけ効きます。</li>
 </ul></div></details>
