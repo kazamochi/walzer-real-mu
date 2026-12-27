@@ -233,7 +233,7 @@
 <summary><span>再生のしかたを変える</span><small>伴奏／元音源、食い（次コードの先取り）、強さの設定</small></summary>
 <div class="panelBody"><div style="margin-top:1rem">
   再生モード:
-  <label style="display:inline-block;margin:0 .8rem 0 .4rem"><input type="radio" name="playMode" value="accomp" checked> 伴奏再生（解析した進行を鳴らす）</label>
+  <label style="display:inline-block;margin:0 .8rem 0 .4rem"><input type="radio" name="playMode" value="accomp" checked title="読み取ったコード進行を伴奏として鳴らします"> 伴奏再生（解析した進行を鳴らす）</label>
   <label style="display:inline-block;margin:0"><input id="playModeOriginal" type="radio" name="playMode" value="original" disabled title="元音源がありません。先に音声ファイルを解析してください"> 元音源再生（元の曲を流して進行を追う）</label>
 </div>
 <p id="originalInfo" style="font-size:.9rem">元音源: なし（音声ファイルを解析すると、元の曲を流しながら進行を追えます）</p>
@@ -241,16 +241,16 @@
 <small style="color:#aab3c5">+でチャート表示を進めます。イントロ等で小節頭がずれる時に合わせてください</small></label>
 <div style="margin-top:1rem">
   伴奏の食いパターン:
-  <label style="display:inline-block;margin:0 .8rem 0 .4rem"><input type="radio" name="kuiMode" value="detected" checked> 判別結果に従う（原曲で食ってる小節だけ）</label>
-  <label style="display:inline-block;margin:0 .8rem 0 0"><input type="radio" name="kuiMode" value="on"> 全小節ON（演出）</label>
-  <label style="display:inline-block;margin:0"><input type="radio" name="kuiMode" value="off"> OFF</label>
+  <label style="display:inline-block;margin:0 .8rem 0 .4rem"><input type="radio" name="kuiMode" value="detected" checked title="原曲で食ってると判別した小節だけ、次コードを先取りします"> 判別結果に従う（原曲で食ってる小節だけ）</label>
+  <label style="display:inline-block;margin:0 .8rem 0 0"><input type="radio" name="kuiMode" value="on" title="全小節で次コードを先取りします（演出。原曲が食ってるという意味ではありません）"> 全小節ON（演出）</label>
+  <label style="display:inline-block;margin:0"><input type="radio" name="kuiMode" value="off" title="次コードは小節頭で鳴らします（先取りなし）"> OFF</label>
   <small style="color:#aab3c5">※食いは解析結果そのものではなく伴奏の演出です。判別が無い曲（テキスト取り込み等）では「判別結果に従う」は食いなしになります</small>
 </div>
 <label>強度: <span id="ival">70%（裏打ちスタブ入り）</span>（50%以上で裏打ちスタブが入ります）<br>
 <input id="intensity" type="range" min="0" max="1" step="0.01" value="0.7" aria-label="強度" title="伴奏の勢い。50%以上で裏打ちスタブが入ります"></label>
 <div style="margin-top:1rem">
-  <label style="display:inline-block;margin:0 .8rem 0 0"><input id="metronome" type="checkbox"> メトロノーム（拍ごとにクリック）</label>
-  <label style="display:inline-block;margin:0"><input id="countIn" type="checkbox"> カウントイン1小節（始まる前に4拍数える）</label>
+  <label style="display:inline-block;margin:0 .8rem 0 0"><input id="metronome" type="checkbox" title="拍ごとにクリックを鳴らします（簡易シンセ再生の時だけ）"> メトロノーム（拍ごとにクリック）</label>
+  <label style="display:inline-block;margin:0"><input id="countIn" type="checkbox" title="再生が始まる前に4拍数えます（簡易シンセ再生の時だけ）"> カウントイン1小節（始まる前に4拍数える）</label>
   <small style="color:#aab3c5">どちらも簡易シンセ再生の時だけ効きます</small>
 </div></div>
 </details>
@@ -262,7 +262,7 @@
 <p style="font-size:.9rem">手元の音声ファイル（mp3/wav/m4a（AAC）等）を読み込んで、BTCコード認識モデル（初回のみ約13MB取得）で<strong>一曲通して</strong>コード解析します（小節数の上限なし）。失敗時は自前の簡易解析に切り替わります。コード進行テキストの貼り付けでも取り込めます。※ALAC（Appleロスレス）のm4aはブラウザでデコードできません。長い曲ほど解析時間とメモリを使います（進捗は画面に表示されます）。</p>
 <p style="font-size:.8rem;color:#aab3c5">BTCモデルの重みは学習データ（CC BY-NC-SA）由来でライセンスが不透明なため、個人利用・非商用の範囲で使ってください。</p>
 <label style="background:#232838;border-radius:.5rem;padding:.7rem .9rem">
-<input id="useDemucs" type="checkbox" checked>
+<input id="useDemucs" type="checkbox" checked title="曲をドラム／ベース／その他／ボーカルに分けてから解析します（初回のみモデル約176MB）">
 <strong>ステム分離してから解析する（Demucs）</strong><br>
 <small style="color:#aab3c5">曲をドラム／ベース／その他／ボーカルに分解し、「その他＋ベース」でコード解析します（ドラムとボーカルが邪魔しなくなる分、精度が上がります）。
 初回のみモデル約176MBを取得し、分離には曲の長さに応じて時間がかかります（長い曲ほど長くかかります）。
@@ -282,10 +282,10 @@ WAV保存は16bit/44.1kHzステレオで、長い曲ほどファイルが大き�
 </div>
 <div id="compareBox" style="display:none;margin-top:.8rem;font-size:.9rem;line-height:1.7"></div>
 <label>コード進行テキスト（例: | Am7 Dm7 | G7 Cmaj7 | ／小節番号付きコピペも可）<br>
-<textarea id="chordText" rows="4" style="width:min(720px,92vw)" placeholder="| Am7 Dm7 | G7 Cmaj7 | Fmaj7 Bm7b5 | E7 Am7 |"></textarea></label>
-<button id="importTextBtn" type="button">テキストを取り込む</button>
-<label>BPM（曲の速さ、40〜240） <input id="bpmInput" type="number" inputmode="numeric" min="40" max="240" value="112" style="width:6rem;padding:.4rem"> <small style="color:#aab3c5">範囲外の数字は直して、画面で知らせます</small></label>
-<label>楽器 <select id="instrument" style="padding:.45rem">
+<textarea id="chordText" rows="4" title="コード進行を貼り付ける欄です。例: | Am7 Dm7 | G7 Cmaj7 |" aria-label="コード進行テキスト" style="width:min(720px,92vw)" placeholder="| Am7 Dm7 | G7 Cmaj7 | Fmaj7 Bm7b5 | E7 Am7 |"></textarea></label>
+<button id="importTextBtn" type="button" title="貼り付けたコード進行を読み込んで、いまの曲と入れ替えます">テキストを取り込む</button>
+<label>BPM（曲の速さ、40〜240） <input id="bpmInput" type="number" inputmode="numeric" min="40" max="240" value="112" title="曲の速さ（40〜240）。大きいほど速くなります" aria-label="BPM（曲の速さ）" style="width:6rem;padding:.4rem"> <small style="color:#aab3c5">範囲外の数字は直して、画面で知らせます</small></label>
+<label>楽器 <select id="instrument" style="padding:.45rem" title="伴奏の楽器を選びます。次の再生から効きます" aria-label="楽器">
 <option value="keys">keys（エレピ系）</option><option value="piano">piano</option>
 <option value="pad">pad（ストリングス系）</option><option value="sawtooth">sawtooth</option>
 <option value="square">square</option><option value="triangle">triangle</option><option value="sine">sine</option>
@@ -327,8 +327,8 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <label style="margin:0">ベース音 <select id="editBass"></select></label>
 </div>
 <div class="editRow">
-<button id="editInsertBtn" type="button" class="editBtn">選択小節の後ろに追加</button>
-<button id="editDuplicateBtn" type="button" class="editBtn">選択小節を複製</button>
+<button id="editInsertBtn" type="button" title="選択中の小節の後ろに小節を追加します（元に戻すで戻せます）" class="editBtn">選択小節の後ろに追加</button>
+<button id="editDuplicateBtn" type="button" title="選択中の小節を複製します（元に戻すで戻せます）" class="editBtn">選択小節を複製</button>
 <button id="editDeleteBtn" type="button" class="editBtn">選択小節を削除</button>
 <button id="editMoveLeftBtn" type="button" class="editBtn">◀ 小節を前へ</button>
 <button id="editMoveRightBtn" type="button" class="editBtn">小節を後ろへ ▶</button>
@@ -338,8 +338,8 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 </div>
 <div class="editRow">
 <strong>セクション:</strong>
-<label style="margin:0">選択小節に名前 <input id="sectionInput" type="text" maxlength="24" placeholder="Intro / Aメロ / サビ" style="width:11rem;padding:.4rem"></label>
-<button id="sectionSetBtn" type="button" class="editBtn">付ける</button>
+<label style="margin:0">選択小節に名前 <input id="sectionInput" type="text" maxlength="24" title="選択中の小節に付ける名前です（例: Intro / Aメロ / サビ）。Enterでも付けられます" aria-label="セクション名" placeholder="Intro / Aメロ / サビ" style="width:11rem;padding:.4rem"></label>
+<button id="sectionSetBtn" type="button" title="選択中の小節にセクション名を付けます" class="editBtn">付ける</button>
 <button id="sectionClearBtn" type="button" class="editBtn">消す</button>
 <span id="sectionJump" style="display:inline-flex;flex-wrap:wrap;gap:.35rem"></span>
 <small style="color:#aab3c5">カードに緑バッジ表示、MIDIマーカーとWalzer形式・自動保存にも入ります。小節カードはドラッグでも並べ替えできます</small>
@@ -364,45 +364,45 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <small style="color:#aab3c5">現在のパターンを上書きします</small>
 </div>
 <div class="editRow">
-<button id="drumResetBtn" type="button" class="editBtn">ドラムを既定に戻す</button>
+<button id="drumResetBtn" type="button" title="ドラムパターンを既定に戻します（いまのパターンは上書きされ、元に戻せません）" class="editBtn">ドラムを既定に戻す</button>
 <small style="color:#aab3c5">既定: キック0/1.75/2.5拍、スネア1/3/3.75拍、ハット8分（3.5拍オープン）</small>
 </div>
 <div class="editRow">
 <strong>移調:</strong>
-<button id="transposeDownBtn" type="button" class="editBtn">−1半音</button>
-<button id="transposeUpBtn" type="button" class="editBtn">＋1半音</button>
+<button id="transposeDownBtn" type="button" title="全コードを半音下げます（元に戻すで戻せます）" class="editBtn">−1半音</button>
+<button id="transposeUpBtn" type="button" title="全コードを半音上げます（元に戻すで戻せます）" class="editBtn">＋1半音</button>
 <small style="color:#aab3c5">全コードを移調します（食い判別バッジは消えます。Undo可）</small>
 </div>
 <div class="editRow">
 <strong>範囲:</strong>
 <label style="margin:0"><input id="rangeStart" type="number" inputmode="numeric" min="1" value="1"> 小節目〜</label>
 <label style="margin:0"><input id="rangeEnd" type="number" inputmode="numeric" min="1" value="2"> 小節目</label>
-<button id="rangeCopyBtn" type="button" class="editBtn">範囲をコピー</button>
+<button id="rangeCopyBtn" type="button" title="指定した小節の範囲をコピーします（メロディ・セクション・テンポも一緒に）" class="editBtn">範囲をコピー</button>
 <button id="rangePasteBtn" type="button" class="editBtn" disabled title="先に「範囲をコピー」を押してください">選択小節の後ろに貼り付け</button>
-<button id="rangeDeleteBtn" type="button" class="editBtn">範囲を削除</button>
+<button id="rangeDeleteBtn" type="button" title="指定した小節の範囲を削除します（元に戻すで戻せます）" class="editBtn">範囲を削除</button>
 <span id="rangeInfo" style="color:#aab3c5;font-size:.9rem"></span>
 </div>
 <div class="editRow">
 <strong>A-Bループ:</strong>
-<label style="margin:0"><input id="loopEnabled" type="checkbox"> 有効</label>
+<label style="margin:0"><input id="loopEnabled" type="checkbox" title="決めた小節の範囲だけを繰り返します（簡易シンセ再生と伴奏WAV書き出しに反映）"> 有効</label>
 <label style="margin:0"><input id="loopStart" type="number" inputmode="numeric" min="1" value="1"> 小節目〜</label>
 <label style="margin:0"><input id="loopEnd" type="number" inputmode="numeric" min="1" value="8"> 小節目</label>
-<button id="loopSetABtn" type="button" class="editBtn">選択小節をAに</button>
-<button id="loopSetBBtn" type="button" class="editBtn">選択小節をBに</button>
+<button id="loopSetABtn" type="button" title="選択中の小節をA-Bループの始まり（A）にします" class="editBtn">選択小節をAに</button>
+<button id="loopSetBBtn" type="button" title="選択中の小節をA-Bループの終わり（B）にします" class="editBtn">選択小節をBに</button>
 <span id="loopInfo" style="color:#aab3c5;font-size:.9rem"></span>
 <small style="color:#aab3c5">簡易シンセ再生と伴奏WAV書き出しに反映（本物エンジン再生・事前描画mp3には未反映）。範囲末尾の食いはA点のコードを先取りします</small>
 </div>
 <div class="editRow">
 <strong>テンポマップ:</strong>
-<label style="margin:0">選択小節のBPM <input id="barTempoInput" type="number" inputmode="numeric" min="40" max="240" placeholder="基本BPM"></label>
-<button id="barTempoSetBtn" type="button" class="editBtn">この小節だけ変える</button>
+<label style="margin:0">選択小節のBPM <input id="barTempoInput" type="number" inputmode="numeric" min="40" max="240" placeholder="基本BPM" title="選択中の小節だけの速さ（40〜240）。Enterでも変えられます" aria-label="選択中の小節のBPM"></label>
+<button id="barTempoSetBtn" type="button" title="選択中の小節だけ速さ（BPM）を変えます" class="editBtn">この小節だけ変える</button>
 <button id="barTempoClearBtn" type="button" class="editBtn">基本BPMに戻す</button>
 <span id="tempoInfo" style="color:#aab3c5;font-size:.9rem"></span>
 <small style="color:#aab3c5">小節ごとに速さを変えられます（紫バッジ表示）。<strong>簡易シンセ再生・MIDI・伴奏WAV</strong>に反映。本物エンジン再生・事前描画mp3・元音源同期には未反映です</small>
 </div>
 <div class="editRow">
 <strong>コードのボイシング:</strong>
-<label style="margin:0"><select id="voicingSelect" style="padding:.45rem">
+<label style="margin:0"><select id="voicingSelect" style="padding:.45rem" title="コードの音の積み方を変えます（簡易シンセ再生とMIDIに反映）" aria-label="コードのボイシング">
 <option value="close">クローズ（従来）</option>
 <option value="open">オープン（広げる）</option>
 <option value="low">低音寄せ</option>
@@ -411,14 +411,14 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 </div>
 <div class="editRow">
 <strong>プロジェクト:</strong>
-<label style="margin:0">名前 <input id="projectName" type="text" maxlength="40" placeholder="曲名など" style="width:11rem;padding:.4rem"></label>
-<button id="projectSaveBtn" type="button" class="editBtn">名前を付けて保存</button>
+<label style="margin:0">名前 <input id="projectName" type="text" maxlength="40" title="保存するプロジェクトの名前です。空なら曲名で保存します。Enterでも保存できます" aria-label="プロジェクト名" placeholder="曲名など" style="width:11rem;padding:.4rem"></label>
+<button id="projectSaveBtn" type="button" title="いまの曲をこのブラウザに名前を付けて保存します（音声・ステムは含みません）" class="editBtn">名前を付けて保存</button>
 <span id="projectList" style="color:#aab3c5;font-size:.9rem"></span>
 <small style="color:#aab3c5">このブラウザに最大20件（同名は上書き）。自動保存とは別枠で、音声・ステムは含みません</small>
 </div>
 <div class="editRow">
 <strong>自動保存:</strong> <span id="autosaveInfo" style="color:#aab3c5;font-size:.9rem">編集・取り込みのたびにこのブラウザへ保存し、次回開いた時に復元します（音声・ステムは含みません）</span>
-<button id="autosaveClearBtn" type="button" class="editBtn">自動保存を消す</button>
+<button id="autosaveClearBtn" type="button" title="自動保存を消します（次に開いた時はデフォルト曲から始まります）" class="editBtn">自動保存を消す</button>
 </div>
 </section></div>
 </details>
@@ -433,10 +433,10 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <strong>本物エンジン再生にはメロディ・エフェクト・スウィングは未反映</strong>です（エンジンに差し替えの口が無いため）。</p>
 <div class="editRow">
 <strong id="rollTitle">ピアノロール: 1小節目</strong>
-<label style="margin:0">音の長さ <select id="rollLength" style="padding:.45rem">
+<label style="margin:0">音の長さ <select id="rollLength" style="padding:.45rem" title="次に置くメロディの音の長さです" aria-label="メロディの音の長さ">
 <option value="1">16分</option><option value="2" selected>8分</option>
 <option value="4">4分</option><option value="8">2分</option></select></label>
-<label style="margin:0">表示 <select id="rollBarsSelect" style="padding:.45rem">
+<label style="margin:0">表示 <select id="rollBarsSelect" style="padding:.45rem" title="ピアノロールに何小節分を表示するか" aria-label="ピアノロールの表示小節数">
 <option value="1">1小節</option><option value="4">4小節</option></select></label>
 <button id="rollPrevBtn" type="button" class="editBtn">◀ 前の小節</button>
 <button id="rollNextBtn" type="button" class="editBtn">次の小節 ▶</button>
@@ -459,7 +459,7 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 </div>
 <div class="editRow">
 <strong>タップテンポ:</strong>
-<button id="tapBtn" type="button" class="editBtn">♪ タップ</button>
+<button id="tapBtn" type="button" title="曲に合わせて数回叩くと、速さ（BPM）を測ってBPM欄に入れます" class="editBtn">♪ タップ</button>
 <span id="tapInfo" style="color:#aab3c5;font-size:.9rem">曲に合わせて数回叩くとBPM欄に入ります（2秒空くと数え直し）</span>
 </div>
 </section></div>

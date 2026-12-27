@@ -115,6 +115,28 @@ function panLabel(v) {
   const n = Math.round(Math.abs(Number(v) || 0) * 100);
   return n === 0 ? "中央" : Number(v) < 0 ? `左${n}` : `右${n}`;
 }
+// 編集した曲を、曲切替で黙って失わないための確認文（編集が無ければnull）
+function discardConfirmMessage(hasEdits, action) {
+  if (!hasEdits) return null;
+  return `${action}すると、いま編集した内容は消えます（自動保存も新しい曲で上書きされます）。\n残したい時は先に「プロジェクト」へ名前を付けて保存するか、Walzer形式で保存してください。\n続けますか？`;
+}
+function confirmDiscardEdits(action) {
+  const msg = discardConfirmMessage(editHistory.canUndo || editHistory.canRedo, action);
+  if (msg && !confirm(msg)) {
+    setStatus(`${action}をやめました。いまの曲と編集はそのままです。`);
+    return false;
+  }
+  return true;
+}
+// プロジェクト保存で同名上書き／上限で最古が落ちる時の確認文（無ければnull）
+function projectSaveWarning(names, name, max) {
+  const list = Array.isArray(names) ? names : [];
+  if (list.includes(name))
+    return `プロジェクト「${name}」は既にあります。上書きすると前の保存は元に戻せません。\n続けますか？`;
+  if (list.length >= max)
+    return `プロジェクトは最大${max}件です。保存すると、いちばん古い「${list[list.length - 1]}」が消えます（元に戻せません）。\n続けますか？`;
+  return null;
+}
 // 取り込みで変わる現在曲の状態
 let curBars = CHART.map(([a, b]) => [a, b]);
 let curKui = null; // 原曲の食い判別結果（kui-mu.js）。null=判別なし
@@ -1082,8 +1104,24 @@ function refreshEditUi() {
   const ml = $("editMoveLeftBtn"), mr = $("editMoveRightBtn");
   if (ml) { ml.disabled = selBar <= 0; ml.title = ml.disabled ? "先頭の小節なので前へ動かせません" : "選択中の小節を1つ前へ動かします"; }
   if (mr) { mr.disabled = selBar >= curBars.length - 1; mr.title = mr.disabled ? "最後の小節なので後ろへ動かせません" : "選択中の小節を1つ後ろへ動かします"; }
-  for (const el of [editRootEl, editQualityEl, editBassEl])
-    el.title = editable ? "" : "このコード表記はここでは直せません（小節の追加・複製・削除はできます）";
+  const editTitles = [
+    [editRootEl, "選択中のコードのルート（土台の音）を変えます"],
+    [editQualityEl, "選択中のコードの種類（響き方）を変えます"],
+    [editBassEl, "ベース音を別に付けると分数コード（例: C/E）になります"],
+  ];
+  for (const [el, ok] of editTitles) {
+    el.title = editable ? ok : "このコード表記はここでは直せません（小節の追加・複製・削除はできます）";
+    el.setAttribute("aria-label", el.title);
+  }
+  const dynTitles = [
+    ["editInsertBtn", `${selBar + 1}小節目の後ろに小節を追加します（元に戻すで戻せます）`],
+    ["editDuplicateBtn", `${selBar + 1}小節目を複製します（元に戻すで戻せます）`],
+    ["sectionSetBtn", `${selBar + 1}小節目にセクション名を付けます`],
+    ["loopSetABtn", `${selBar + 1}小節目をA-Bループの始まり（A）にします`],
+    ["loopSetBBtn", `${selBar + 1}小節目をA-Bループの終わり（B）にします`],
+    ["barTempoSetBtn", `${selBar + 1}小節目だけ速さ（BPM）を変えます`],
+  ];
+  for (const [id, title] of dynTitles) { const el = $(id); if (el) el.title = title; }
   if (typeof renderRoll === "function") renderRoll();
   const secInput = $("sectionInput");
   if (secInput && document.activeElement !== secInput)
@@ -1555,6 +1593,7 @@ function renderProjects() {
     loadBtn.title = `プロジェクト「${p.name}」${meta}を読み込みます（音声・ステムは含まれていません）`;
     loadBtn.setAttribute("aria-label", loadBtn.title);
     loadBtn.addEventListener("click", async () => {
+      if (!confirmDiscardEdits(`プロジェクト「${p.name}」を読み込む`)) return;
       try {
         if (playing) await pauseCurrent();
         applySavedState(parseAutosave(p.payload));
@@ -1585,6 +1624,11 @@ function renderProjects() {
 $("projectSaveBtn")?.addEventListener("click", () => {
   const typedName = $("projectName").value.trim();
   const name = typedName || curExportBase;
+  const warning = projectSaveWarning(loadProjects().map((p) => p.name), name, 20);
+  if (warning && !confirm(warning)) {
+    setStatus(`プロジェクト「${name}」の保存をやめました。既存の保存はそのままです。`);
+    return;
+  }
   try {
     const list = upsertProject(loadProjects(), name, buildAutosave(currentStateForSave()));
     localStorage.setItem(PROJECTS_KEY, serializeProjects(list));
@@ -2191,6 +2235,7 @@ $("importWalzerFile").addEventListener("change", async (e) => {
   if (!file) return;
   try {
     const parsed = parseWalzerData(await file.text());
+    if (!confirmDiscardEdits("Walzer形式を読み込む")) return;
     if (await setSong(parsed.bars, parsed.bpm,
       `Walzer形式読み込み: ${parsed.title || file.name}（${parsed.bars.length}小節 / BPM${parsed.bpm}`
       + `${parsed.kui ? ` / ${kuiSummary(parsed.kui)}` : " / 食い判別なし"}）`,
@@ -2294,6 +2339,7 @@ function renderLibrary() {
     btn.title = `「${song.name}」を読み込んで「いまの曲」へ移動します（${song.bars.length}小節 / BPM${song.bpm}）`;
     btn.setAttribute("aria-label", btn.title);
     btn.addEventListener("click", async () => {
+      if (!confirmDiscardEdits(`「${song.name}」を読み込む`)) return;
       const info = `${ALBUMS.find((a) => a.id === song.album)?.label ?? song.album}: ${song.name}`
         + `（${song.bars.length}小節 / BPM${song.bpm}）`;
       if (await setSong(song.bars.map((b) => [...b]), song.bpm, info)) {
@@ -2333,6 +2379,7 @@ $("importTextBtn").addEventListener("click", async () => {
     $("chordText").focus();
     return;
   }
+  if (!confirmDiscardEdits("テキストを取り込む")) return;
   const { bpm, fixed } = clampBpm($("bpmInput").value);
   $("bpmInput").value = bpm;
   if (await setSong(bars, bpm, `テキスト取り込み: ${bars.length}小節`)) {
@@ -2368,11 +2415,15 @@ $("audioFile").addEventListener("change", async (e) => {
     setStatus("解析中です。終わってから次のファイルを選んでください。", "loading");
     return;
   }
+  if (!confirmDiscardEdits("音声ファイルを解析する")) return;
   analysisBusy = true;
   const fileEl = $("audioFile"), demucsEl = $("useDemucs");
   fileEl.disabled = true;
   fileEl.title = "解析中です。終わるまで次のファイルは選べません";
-  if (demucsEl) demucsEl.disabled = true;
+  if (demucsEl) {
+    demucsEl.disabled = true;
+    demucsEl.title = "解析中です。終わるまでステム分離の有無は変えられません";
+  }
   const fmtMB = (n) => `${(n / 1048576).toFixed(1)}MB`;
   const fileInfo = `${file.name}（${file.type || "MIME不明"}, ${fmtMB(file.size)}）`;
   let stage = "ファイル読み込み";
@@ -2525,6 +2576,9 @@ $("audioFile").addEventListener("change", async (e) => {
     analysisBusy = false;
     fileEl.disabled = false;
     fileEl.title = "音声ファイルを選ぶとコード解析が始まります";
-    if (demucsEl) demucsEl.disabled = false;
+    if (demucsEl) {
+      demucsEl.disabled = false;
+      demucsEl.title = "曲をドラム／ベース／その他／ボーカルに分けてから解析します（初回のみモデル約176MB）";
+    }
   }
 });
