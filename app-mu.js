@@ -115,6 +115,24 @@ function panLabel(v) {
   const n = Math.round(Math.abs(Number(v) || 0) * 100);
   return n === 0 ? "中央" : Number(v) < 0 ? `左${n}` : `右${n}`;
 }
+// いまの曲の表示は、復元・プロジェクト・BPM変更・編集で古くならないようにする
+function editedSongInfo(base, hasEdits) {
+  const b = String(base || "").replace(/（編集中）$/, "");
+  return hasEdits ? `${b}（編集中）` : b;
+}
+function songInfoWithBpm(base, bpm) {
+  return String(base || "").replace(/BPM\d+(?:\.\d+)?/, `BPM${bpm}`);
+}
+function rangeTargetLabel(start, end) {
+  const a = Math.min(start, end), b = Math.max(start, end);
+  return `対象: ${a + 1}〜${b + 1}小節目（${b - a + 1}小節）`;
+}
+let songInfoBase = $("songInfo")?.textContent ?? "";
+function syncSongInfo() {
+  const el = $("songInfo");
+  if (el) el.textContent = editedSongInfo(songInfoBase,
+    editHistory.canUndo || editHistory.canRedo);
+}
 // 編集した曲を、曲切替で黙って失わないための確認文（編集が無ければnull）
 function discardConfirmMessage(hasEdits, action) {
   if (!hasEdits) return null;
@@ -186,12 +204,24 @@ function currentStateForSave() {
   };
 }
 // 範囲コピペ／A-Bループの小節番号欄に、いまの全小節数を伝える
+const RANGE_INPUT_LABELS = {
+  rangeStart: "範囲コピー／削除の始まりの小節",
+  rangeEnd: "範囲コピー／削除の終わりの小節",
+  loopStart: "A-Bループの始まり（A）の小節",
+  loopEnd: "A-Bループの終わり（B）の小節",
+};
 function syncRangeUi() {
-  for (const id of ["rangeStart", "rangeEnd", "loopStart", "loopEnd"]) {
+  for (const [id, label] of Object.entries(RANGE_INPUT_LABELS)) {
     const el = $(id);
     if (!el) continue;
     el.max = curBars.length;
-    el.title = `1〜${curBars.length}小節目で入れてください（全${curBars.length}小節）`;
+    el.title = `${label}。1〜${curBars.length}小節目で入れてください（全${curBars.length}小節）`;
+    el.setAttribute("aria-label", el.title);
+  }
+  const info = $("rangeInfo");
+  if (info && !info.dataset.copied) {
+    const r = clampBarRange($("rangeStart")?.value, $("rangeEnd")?.value, curBars.length);
+    info.textContent = rangeTargetLabel(r.start, r.end);
   }
 }
 function syncLoopUi() {
@@ -1158,6 +1188,7 @@ function refreshEditUi() {
   if (tempoClear) { tempoClear.disabled = !curTempoMap[selBar];
     tempoClear.title = tempoClear.disabled ? "この小節は基本BPMのままです" : "この小節を基本BPMに戻します"; }
   syncRangeUi();
+  syncSongInfo();
   const undoBtn = $("undoBtn"), redoBtn = $("redoBtn");
   undoBtn.disabled = !editHistory.canUndo;
   redoBtn.disabled = !editHistory.canRedo;
@@ -1336,6 +1367,8 @@ function renderMixer() {
     const panEl = row.querySelector('[data-mix="pan"]');
     volEl.setAttribute("aria-valuetext", `${Math.round(t.volume * 100)}%`);
     panEl.setAttribute("aria-valuetext", panLabel(t.pan));
+    volEl.title = `${label}の音量（簡易シンセ再生とMIDIのベロシティに反映。本物エンジン再生には未反映）`;
+    panEl.title = `${label}のパン、左・中央・右（簡易シンセ再生とMIDIに反映。本物エンジン再生には未反映）`;
     volEl.addEventListener("input", (e) => {
       curMixer[id].volume = Number(e.target.value);
       row.querySelector('[data-mix="volumeVal"]').textContent =
@@ -1405,10 +1438,18 @@ const rangeIdx = () => {
   const r = clampBarRange($("rangeStart").value, $("rangeEnd").value, curBars.length);
   $("rangeStart").value = r.start + 1; $("rangeEnd").value = r.end + 1;
   $("rangeStart").max = curBars.length; $("rangeEnd").max = curBars.length;
-  if (r.fixed) $("rangeInfo").textContent =
-    `小節番号は1〜${curBars.length}で入れてください（${r.start + 1}〜${r.end + 1}小節目に直しました）`;
+  if (r.fixed) {
+    $("rangeInfo").dataset.copied = "1";
+    $("rangeInfo").textContent =
+      `小節番号は1〜${curBars.length}で入れてください（${r.start + 1}〜${r.end + 1}小節目に直しました）`;
+  }
   return [r.start, r.end];
 };
+for (const id of ["rangeStart", "rangeEnd"])
+  $(id)?.addEventListener("input", () => {
+    delete $("rangeInfo").dataset.copied;
+    syncRangeUi();
+  });
 $("rangeCopyBtn").addEventListener("click", () => {
   try {
     const [a, b] = rangeIdx();
@@ -1419,6 +1460,7 @@ $("rangeCopyBtn").addEventListener("click", () => {
     const pasteBtn = $("rangePasteBtn");
     pasteBtn.disabled = false;
     pasteBtn.title = "コピーした範囲を選択中の小節の後ろに入れます（元に戻すで戻せます）";
+    $("rangeInfo").dataset.copied = "1";
     $("rangeInfo").textContent = `${a + 1}〜${b + 1}小節目（${rangeClipboard.length}小節、メロディ${rangeMelodyClipboard.length}音）をコピー済み`;
   } catch (err) { setStatus(`✕ コピーできませんでした: ${err?.message ?? err}`, "error"); }
 });
@@ -1440,7 +1482,7 @@ $("autosaveClearBtn").addEventListener("click", () => {
 renderMixer();
 renderDrumGrid();
 // 保存状態（自動保存／プロジェクト）の適用
-function applySavedState(saved) {
+function applySavedState(saved, infoLabel = "復元した曲") {
   curBars = saved.bars; curBpm = saved.bpm; curKui = saved.kui;
   kuiMode = saved.kuiMode; curInstrument = saved.instrument;
   curExportBase = saved.exportBase;
@@ -1465,6 +1507,8 @@ function applySavedState(saved) {
   document.querySelectorAll('input[name="kuiMode"]').forEach((radio) => {
     radio.checked = radio.value === kuiMode;
   });
+  songInfoBase = `${infoLabel}（${saved.bars.length}小節 / BPM${saved.bpm}）`;
+  delete $("rangeInfo")?.dataset.copied;
   buildChart(); refreshEditUi(); renderMixer(); renderDrumGrid();
 }
 // 自動保存の復元（壊れていたら捨てて通常起動）
@@ -1596,7 +1640,7 @@ function renderProjects() {
       if (!confirmDiscardEdits(`プロジェクト「${p.name}」を読み込む`)) return;
       try {
         if (playing) await pauseCurrent();
-        applySavedState(parseAutosave(p.payload));
+        applySavedState(parseAutosave(p.payload), `プロジェクト「${p.name}」`);
         clearOriginalAudio(); // プロジェクトに元音源は含まれない
         saveAutosave();
         setStatus(`プロジェクト「${p.name}」を読み込みました（${curBars.length}小節 / BPM${curBpm}）。音声・ステムは含まれていません。「▶ 再生」で伴奏再生できます。`);
@@ -1654,6 +1698,9 @@ function syncFxSwingUi() {
   d.setAttribute("aria-valuetext", `ディレイ ${percentLabel(curFx.delay)}`);
   sw.setAttribute("aria-label", "スウィング（跳ねるリズム）の量");
   sw.setAttribute("aria-valuetext", `スウィング ${percentLabel(curSwing)}`);
+  r.title = "リバーブ（部屋の響き）の量。簡易シンセ再生の時だけ効きます（MIDI・本物エンジンには入りません）";
+  d.title = "ディレイ（やまびこ）の量。簡易シンセ再生の時だけ効きます（MIDI・本物エンジンには入りません）";
+  sw.title = "スウィング（跳ねるリズム）の量。簡易シンセ再生とMIDIに反映（本物エンジン再生には未反映）";
 }
 function previewNote(midi) {
   try {
@@ -2284,7 +2331,7 @@ async function setSong(bars, bpm, info, kui = null) {
   syncLoopUi();
   editHistory.clear(); selBar = 0; selSlot = 0; bassEstimateValid = true;
   $("bpmInput").value = bpm;
-  $("songInfo").textContent = info;
+  songInfoBase = info; delete $("rangeInfo")?.dataset.copied; syncSongInfo();
   curLibrarySongId = null; // ライブラリ以外・再取り込みでは選択表示を外す（ライブラリ側で付け直す）
   for (const b of document.querySelectorAll(".librarySong"))
     b.setAttribute("aria-pressed", "false");
@@ -2389,9 +2436,12 @@ $("importTextBtn").addEventListener("click", async () => {
   }
 });
 $("bpmInput").addEventListener("change", () => {
+  const oldBpm = curBpm;
   const { bpm: newBpm, fixed } = clampBpm($("bpmInput").value, curBpm);
   $("bpmInput").value = newBpm;
   if (fixed) setStatus(`BPMは40〜240で入れてください。${newBpm}に直しました。`);
+  else if (newBpm !== oldBpm)
+    setStatus(`BPMを${oldBpm}→${newBpm}にしました（簡易シンセ再生中は小節位置を保って続きます。本物エンジン再生は次の再生から）。`);
   // シンセ再生中は小節位置を保ったまま新しいBPMで再開
   if (fallbackMode === "synth" && synthPlayer && playing) {
     const info = synthPlayer.positionInfo();
@@ -2402,6 +2452,8 @@ $("bpmInput").addEventListener("change", () => {
   } else {
     curBpm = newBpm;
   }
+  songInfoBase = songInfoWithBpm(songInfoBase, curBpm);
+  syncSongInfo();
   loaded = false;
   saveAutosave();
 });

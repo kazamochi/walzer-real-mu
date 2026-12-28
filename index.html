@@ -216,7 +216,7 @@
   <p id="songInfo">デフォルト曲（8小節 / BPM112）</p>
   <div id="status" role="status" aria-live="polite">未再生。▶再生を押すとエンジンとサンプルを読み込みます。</div>
   <div id="counter">小節 – / 8　拍 – <small>ループ 0回目</small></div>
-<div id="meterWrap"><div id="meter"></div></div>
+<div id="meterWrap" aria-hidden="true"><div id="meter"></div></div>
 <div id="meterLabel">音の大きさ：動いていれば音が出ています</div>
   <div id="chartWrap" class="hideKui hidePattern"><div id="chart"></div></div>
 <p class="legend">青＝いまのコードと拍。コード直下の1〜4が拍です。コードをクリックすると、下の「コードを直す」が開きます。</p>
@@ -375,8 +375,8 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 </div>
 <div class="editRow">
 <strong>範囲:</strong>
-<label style="margin:0"><input id="rangeStart" type="number" inputmode="numeric" min="1" value="1"> 小節目〜</label>
-<label style="margin:0"><input id="rangeEnd" type="number" inputmode="numeric" min="1" value="2"> 小節目</label>
+<label style="margin:0"><input id="rangeStart" type="number" inputmode="numeric" min="1" value="1" aria-label="範囲コピー／削除の始まりの小節"> 小節目〜</label>
+<label style="margin:0"><input id="rangeEnd" type="number" inputmode="numeric" min="1" value="2" aria-label="範囲コピー／削除の終わりの小節"> 小節目</label>
 <button id="rangeCopyBtn" type="button" title="指定した小節の範囲をコピーします（メロディ・セクション・テンポも一緒に）" class="editBtn">範囲をコピー</button>
 <button id="rangePasteBtn" type="button" class="editBtn" disabled title="先に「範囲をコピー」を押してください">選択小節の後ろに貼り付け</button>
 <button id="rangeDeleteBtn" type="button" title="指定した小節の範囲を削除します（元に戻すで戻せます）" class="editBtn">範囲を削除</button>
@@ -385,8 +385,8 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <div class="editRow">
 <strong>A-Bループ:</strong>
 <label style="margin:0"><input id="loopEnabled" type="checkbox" title="決めた小節の範囲だけを繰り返します（簡易シンセ再生と伴奏WAV書き出しに反映）"> 有効</label>
-<label style="margin:0"><input id="loopStart" type="number" inputmode="numeric" min="1" value="1"> 小節目〜</label>
-<label style="margin:0"><input id="loopEnd" type="number" inputmode="numeric" min="1" value="8"> 小節目</label>
+<label style="margin:0"><input id="loopStart" type="number" inputmode="numeric" min="1" value="1" aria-label="A-Bループの始まり（A）の小節"> 小節目〜</label>
+<label style="margin:0"><input id="loopEnd" type="number" inputmode="numeric" min="1" value="8" aria-label="A-Bループの終わり（B）の小節"> 小節目</label>
 <button id="loopSetABtn" type="button" title="選択中の小節をA-Bループの始まり（A）にします" class="editBtn">選択小節をAに</button>
 <button id="loopSetBBtn" type="button" title="選択中の小節をA-Bループの終わり（B）にします" class="editBtn">選択小節をBに</button>
 <span id="loopInfo" style="color:#aab3c5;font-size:.9rem"></span>
@@ -500,7 +500,7 @@ WAVは<strong>簡易シンセの音</strong>（本物エンジンの音ではあ
 <button id="play" title="いまの曲を再生します（スペースキーでも可）">▶ 再生</button>
 <button id="stop" disabled title="まだ再生していません。先に「▶ 再生」を押してください">■ 停止</button>
 <label title="再生中の小節が見えるよう画面を自動で動かします。手でスクロールすると自動でOFFになります"><input id="autoScroll" type="checkbox" checked> 再生位置へ自動スクロール</label>
-<span id="transportNote">スペースキーでも再生/停止できます</span>
+<span id="transportNote" role="status" aria-live="polite">スペースキーでも再生/停止できます</span>
 </div>
 
 <script type="module" src="./app-mu.js"></script>
