@@ -39,7 +39,7 @@ assert.ok(app.includes("editHistory.canUndo || editHistory.canRedo"));
 
 // 3. 選択欄・入力欄の行き先
 for (const phrase of [
-  "伴奏の楽器を選びます。次の再生から効きます",
+  "伴奏の楽器を選びます。簡易シンセは次の小節から",
   "コードの音の積み方を変えます（簡易シンセ再生とMIDIに反映）",
   "次に置くメロディの音の長さです",
   "ピアノロールに何小節分を表示するか",

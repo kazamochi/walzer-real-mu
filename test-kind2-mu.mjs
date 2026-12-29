@@ -63,10 +63,10 @@ assert.match(css, /\.hint,\.legend\{color:#b7c0d1\}/);
 assert.match(css, /\.barToolBtn\{min-height:2rem/);
 assert.match(css, /\.drumStep,\.rollCell\{min-height:2rem\}/);
 assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
-assert.equal(count(app, /behavior: scrollBehavior\(\)/g), 2, "自動スクロール2か所が設定追従");
+assert.equal(count(app, /behavior: scrollBehavior\(\)/g), 3, "スクロール3か所が設定追従（自動・曲選択・セクションジャンプ）");
 assert.ok(!app.includes('behavior: "smooth"'), "滑らかスクロールの直書きなし");
 // 拍はコード直下のまま（独立1234行なし）
 assert.ok(app.indexOf('class="chords"') < app.indexOf('class="timeline"'));
 
 console.log("kind2 ok: panels=6 transportButtons=2 clampBpm=5cases "
-  + "disabledReasons=7 glossary>=23 scrollBehavior=2");
+  + "disabledReasons=7 glossary>=23 scrollBehavior=3");

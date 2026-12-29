@@ -127,6 +127,43 @@ function rangeTargetLabel(start, end) {
   const a = Math.min(start, end), b = Math.max(start, end);
   return `対象: ${a + 1}〜${b + 1}小節目（${b - a + 1}小節）`;
 }
+// 元音源のずれ調整は-30〜30秒。空・文字は0に戻し、直したか返す
+function clampOffset(raw) {
+  if (raw === "" || raw === null || raw === undefined || !Number.isFinite(Number(raw)))
+    return { offset: 0, fixed: true };
+  const v = Number(raw);
+  const offset = Math.max(-30, Math.min(30, v));
+  return { offset, fixed: offset !== v };
+}
+function offsetLabel(v) {
+  const n = Number(v) || 0;
+  if (n === 0) return "ずれなし（0秒）";
+  return n > 0 ? `チャートを${n}秒進める` : `チャートを${Math.abs(n)}秒遅らせる`;
+}
+// チェックを変えた時に、効く範囲まで知らせる文（無言で効かない迷いをなくす）
+function toggleNotice(kind, on) {
+  if (kind === "metronome") return on
+    ? "メトロノームをONにしました（拍ごとにクリック。簡易シンセ再生の時だけ効き、本物エンジン・元音源・事前描画mp3では鳴りません）。"
+    : "メトロノームをOFFにしました。";
+  if (kind === "countIn") return on
+    ? "カウントインをONにしました（次に再生を始める時に4拍数えます。簡易シンセ再生の時だけ効きます）。"
+    : "カウントインをOFFにしました（次から数えずに始まります）。";
+  if (kind === "useDemucs") return on
+    ? "ステム分離をONにしました（次の音声解析から。初回のみモデル約176MBを取得し、解析に時間がかかります）。"
+    : "ステム分離をOFFにしました（次の音声解析は分離なしです。速くなりますが、ドラム等が混ざる分コードが外れやすくなります）。";
+  if (kind === "autoScroll") return on
+    ? "自動スクロールをONにしました（再生中の小節へ画面が動きます／スペースキーで停止）"
+    : "自動スクロールをOFFにしました（画面は動きません／スペースキーで停止）";
+  return "";
+}
+// 曲を変えたら、前の曲の案内（アルバム説明・タップ結果）を残さない
+let tapTimes = [];
+function clearStaleSongNotes() {
+  tapTimes = [];
+  const lib = $("libraryInfo"); if (lib) lib.textContent = "";
+  const tap = $("tapInfo");
+  if (tap) tap.textContent = "曲に合わせて数回叩くとBPM欄に入ります（2秒空くと数え直し）";
+}
 let songInfoBase = $("songInfo")?.textContent ?? "";
 function syncSongInfo() {
   const el = $("songInfo");
@@ -676,8 +713,8 @@ window.addEventListener("keydown", (e) => {
     suspendAutoScrollByUser();
 });
 autoScrollEl?.addEventListener("change", () => {
-  if (autoScrollEl.checked && transportNoteEl)
-    transportNoteEl.textContent = "スペースキーでも再生/停止できます";
+  if (transportNoteEl)
+    transportNoteEl.textContent = toggleNotice("autoScroll", autoScrollEl.checked);
 });
 
 // ---------- 視覚表示 ----------
@@ -949,18 +986,19 @@ document.querySelectorAll('input[name="kuiMode"]').forEach((radio) => {
   });
 });
 $("offsetInput").addEventListener("input", (e) => {
-  const v = Number(e.target.value) || 0;
-  originalOffset = Math.max(-30, Math.min(30, v));
+  originalOffset = clampOffset(e.target.value).offset;
 });
 $("offsetInput").addEventListener("change", (e) => {
-  const v = Number(e.target.value) || 0;
-  const fixed = Math.max(-30, Math.min(30, v));
-  if (fixed !== v) {
-    e.target.value = fixed;
-    originalOffset = fixed;
-    setStatus(`ずれ調整は-30〜30秒で入れてください。${fixed}秒に直しました。`);
-  }
+  const { offset, fixed } = clampOffset(e.target.value);
+  e.target.value = offset;
+  originalOffset = offset;
+  setStatus(fixed
+    ? `ずれ調整は-30〜30秒で入れてください。${offsetLabel(offset)}に直しました。`
+    : `ずれ調整: ${offsetLabel(offset)}ようにしました（元音源再生のチャート表示に効きます）。`);
 });
+for (const [id, kind] of [["metronome", "metronome"], ["countIn", "countIn"],
+    ["useDemucs", "useDemucs"]])
+  $(id)?.addEventListener("change", (e) => setStatus(toggleNotice(kind, e.target.checked)));
 
 // 小節カードのクリック: コード=編集選択 / 小節ボタン=追加・複製・削除 /
 // それ以外=その小節へ移動（元音源／シンセ）
@@ -1166,7 +1204,11 @@ function refreshEditUi() {
       btn.textContent = `${label}（${bar + 1}小節目）`;
       btn.title = `${bar + 1}小節目「${label}」へ移動します`;
       btn.setAttribute("aria-label", `${bar + 1}小節目「${label}」へ移動`);
-      btn.addEventListener("click", () => selectChord(bar, 0));
+      btn.addEventListener("click", () => {
+        selectChord(bar, 0);
+        barEls[bar]?.bar.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
+        setStatus(`${bar + 1}小節目「${label}」へ移動しました（コードを直す欄でこの小節を編集できます）。`);
+      });
       jump.appendChild(btn);
     }
   }
@@ -1509,6 +1551,7 @@ function applySavedState(saved, infoLabel = "復元した曲") {
   });
   songInfoBase = `${infoLabel}（${saved.bars.length}小節 / BPM${saved.bpm}）`;
   delete $("rangeInfo")?.dataset.copied;
+  clearStaleSongNotes();
   buildChart(); refreshEditUi(); renderMixer(); renderDrumGrid();
 }
 // 自動保存の復元（壊れていたら捨てて通常起動）
@@ -1885,7 +1928,6 @@ $("swingRange").addEventListener("input", (e) => {
   curSwing = normalizeSwing(Number(e.target.value));
   syncFxSwingUi(); saveAutosave();
 });
-let tapTimes = [];
 $("tapBtn").addEventListener("click", () => {
   const now = performance.now();
   if (tapTimes.length && now - tapTimes[tapTimes.length - 1] > 2000) tapTimes = [];
@@ -2332,6 +2374,7 @@ async function setSong(bars, bpm, info, kui = null) {
   editHistory.clear(); selBar = 0; selSlot = 0; bassEstimateValid = true;
   $("bpmInput").value = bpm;
   songInfoBase = info; delete $("rangeInfo")?.dataset.copied; syncSongInfo();
+  clearStaleSongNotes();
   curLibrarySongId = null; // ライブラリ以外・再取り込みでは選択表示を外す（ライブラリ側で付け直す）
   for (const b of document.querySelectorAll(".librarySong"))
     b.setAttribute("aria-pressed", "false");
@@ -2457,7 +2500,11 @@ $("bpmInput").addEventListener("change", () => {
   loaded = false;
   saveAutosave();
 });
-$("instrument").addEventListener("change", (e) => { curInstrument = e.target.value; loaded = false; saveAutosave(); });
+$("instrument").addEventListener("change", (e) => {
+  curInstrument = e.target.value; loaded = false; saveAutosave();
+  const label = e.target.selectedOptions[0]?.textContent ?? curInstrument;
+  setStatus(`楽器を「${label}」にしました（簡易シンセ再生は次の小節から、本物エンジン再生は次の再生から効きます。事前描画mp3には効きません）。`);
+});
 let analysisBusy = false; // 解析中の二重実行で結果が競合しないように
 $("audioFile").addEventListener("change", async (e) => {
   const file = e.target.files[0];

@@ -285,7 +285,7 @@ WAV保存は16bit/44.1kHzステレオで、長い曲ほどファイルが大き�
 <textarea id="chordText" rows="4" title="コード進行を貼り付ける欄です。例: | Am7 Dm7 | G7 Cmaj7 |" aria-label="コード進行テキスト" style="width:min(720px,92vw)" placeholder="| Am7 Dm7 | G7 Cmaj7 | Fmaj7 Bm7b5 | E7 Am7 |"></textarea></label>
 <button id="importTextBtn" type="button" title="貼り付けたコード進行を読み込んで、いまの曲と入れ替えます">テキストを取り込む</button>
 <label>BPM（曲の速さ、40〜240） <input id="bpmInput" type="number" inputmode="numeric" min="40" max="240" value="112" title="曲の速さ（40〜240）。大きいほど速くなります" aria-label="BPM（曲の速さ）" style="width:6rem;padding:.4rem"> <small style="color:#aab3c5">範囲外の数字は直して、画面で知らせます</small></label>
-<label>楽器 <select id="instrument" style="padding:.45rem" title="伴奏の楽器を選びます。次の再生から効きます" aria-label="楽器">
+<label>楽器 <select id="instrument" style="padding:.45rem" title="伴奏の楽器を選びます。簡易シンセは次の小節から、本物エンジンは次の再生から効きます" aria-label="楽器">
 <option value="keys">keys（エレピ系）</option><option value="piano">piano</option>
 <option value="pad">pad（ストリングス系）</option><option value="sawtooth">sawtooth</option>
 <option value="square">square</option><option value="triangle">triangle</option><option value="sine">sine</option>
