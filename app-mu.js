@@ -156,6 +156,37 @@ function toggleNotice(kind, on) {
     : "自動スクロールをOFFにしました（画面は動きません／スペースキーで停止）";
   return "";
 }
+// ソロ/ミュートで「いま何が鳴るか」を知らせる文（無言で無音にしない）
+function audibleLabels(items) {
+  const list = Array.isArray(items) ? items : [];
+  const anySolo = list.some((t) => t.solo && !t.mute);
+  return list.filter((t) => !t.mute && (!anySolo || t.solo)).map((t) => t.label);
+}
+function soloMuteNotice(subject, label, kind, on, items, scope) {
+  const audible = audibleLabels(items);
+  const now = audible.length ? `いま鳴るのは ${audible.join("＋")} です` : "いま鳴るものがありません（全部消えています）";
+  return `${subject}: ${label}を${kind === "solo" ? "ソロ" : "ミュート"}${on ? "にしました" : "を外しました"}。${now}（${scope}）。`;
+}
+// つまみを離した時に、値と効く範囲を知らせる文（動かす間は表示だけ更新）
+function sliderNotice(kind, label, valueText) {
+  const scope = {
+    intensity: "伴奏の勢いです。事前描画mp3には効きません",
+    reverb: "簡易シンセ再生の時だけ効き、MIDI・本物エンジンには入りません",
+    delay: "簡易シンセ再生の時だけ効き、MIDI・本物エンジンには入りません",
+    swing: "簡易シンセ再生とMIDIに反映（本物エンジン再生には未反映）",
+    mixerVolume: "簡易シンセ再生とMIDIのベロシティに反映（本物エンジン再生には未反映）",
+    mixerPan: "簡易シンセ再生とMIDIに反映（本物エンジン再生には未反映）",
+  }[kind] ?? "";
+  return `${label}: ${valueText} にしました（${scope}）。`;
+}
+// 選択欄を変えた時に、次に何へ効くかを知らせる文
+function selectNotice(kind, text) {
+  if (kind === "rollLength")
+    return `メロディの音の長さ: 次に置く音は${text}です（置いてある音の長さは変わりません）。`;
+  if (kind === "wavLoops")
+    return `伴奏WAV: 次に保存する時は曲を${text}繰り返して入れます（末尾に残響用2秒、最大10分）。`;
+  return "";
+}
 // 曲を変えたら、前の曲の案内（アルバム説明・タップ結果）を残さない
 let tapTimes = [];
 function clearStaleSongNotes() {
@@ -410,6 +441,8 @@ slider.addEventListener("input", () => {
   if (player) player.setIntensity(v);
   saveAutosave();
 });
+slider.addEventListener("change", () =>
+  setStatus(sliderNotice("intensity", "強度", intensityLabel(Number(slider.value)))));
 
 function withTimeout(promise, ms, label) {
   return Promise.race([
@@ -1411,6 +1444,9 @@ function renderMixer() {
     panEl.setAttribute("aria-valuetext", panLabel(t.pan));
     volEl.title = `${label}の音量（簡易シンセ再生とMIDIのベロシティに反映。本物エンジン再生には未反映）`;
     panEl.title = `${label}のパン、左・中央・右（簡易シンセ再生とMIDIに反映。本物エンジン再生には未反映）`;
+    volEl.addEventListener("change", (e) =>
+      setStatus(sliderNotice("mixerVolume", `${label}の音量`,
+        `${Math.round(Number(e.target.value) * 100)}%`)));
     volEl.addEventListener("input", (e) => {
       curMixer[id].volume = Number(e.target.value);
       row.querySelector('[data-mix="volumeVal"]').textContent =
@@ -1419,21 +1455,29 @@ function renderMixer() {
         `${Math.round(curMixer[id].volume * 100)}%`);
       saveAutosave();
     });
+    panEl.addEventListener("change", (e) =>
+      setStatus(sliderNotice("mixerPan", `${label}のパン`, panLabel(Number(e.target.value)))));
     panEl.addEventListener("input", (e) => {
       curMixer[id].pan = Number(e.target.value);
       row.querySelector('[data-mix="panVal"]').textContent = panLabel(curMixer[id].pan);
       e.target.setAttribute("aria-valuetext", panLabel(curMixer[id].pan));
       saveAutosave();
     });
+    const mixerItems = () => MIXER_TRACKS.map(([tid, tlabel]) =>
+      ({ label: tlabel, mute: curMixer[tid].mute, solo: curMixer[tid].solo }));
     row.querySelector('[data-mix="mute"]').addEventListener("click", () => {
       curMixer[id].mute = !curMixer[id].mute;
       if (curMixer[id].mute) curMixer[id].solo = false;
       renderMixer(); saveAutosave();
+      setStatus(soloMuteNotice("ミキサー", label, "mute", curMixer[id].mute,
+        mixerItems(), "簡易シンセ再生とMIDIに反映。本物エンジン再生には未反映"));
     });
     row.querySelector('[data-mix="solo"]').addEventListener("click", () => {
       curMixer[id].solo = !curMixer[id].solo;
       if (curMixer[id].solo) curMixer[id].mute = false;
       renderMixer(); saveAutosave();
+      setStatus(soloMuteNotice("ミキサー", label, "solo", curMixer[id].solo,
+        mixerItems(), "簡易シンセ再生とMIDIに反映。本物エンジン再生には未反映"));
     });
     wrap.appendChild(row);
   }
@@ -1881,6 +1925,10 @@ function renderRoll() {
   }
   grid.appendChild(frag);
 }
+$("rollLength")?.addEventListener("change", (e) =>
+  setStatus(selectNotice("rollLength", e.target.selectedOptions[0]?.textContent ?? "")));
+$("wavLoops")?.addEventListener("change", (e) =>
+  setStatus(selectNotice("wavLoops", e.target.selectedOptions[0]?.textContent ?? "")));
 $("rollBarsSelect")?.addEventListener("change", (e) => {
   rollBars = Number(e.target.value) === 4 ? 4 : 1;
   renderRoll();
@@ -1889,19 +1937,26 @@ $("rollBarsSelect")?.addEventListener("change", (e) => {
     : "ピアノロールを1小節表示に戻しました。");
 });
 
+const rollWindowNotice = () =>
+  `ピアノロールの表示を ${midiName(rollWindowLow)}〜${midiName(rollWindowLow + 23)} にしました（表示だけの変更で、置いてある音は消えません。音域はC3〜B6）。`;
 $("rollOctDownBtn").addEventListener("click", () => {
   const i = ROLL_WINDOWS.indexOf(rollWindowLow);
   rollWindowLow = ROLL_WINDOWS[Math.max(0, i - 1)];
-  renderRoll();
+  renderRoll(); setStatus(rollWindowNotice());
 });
 $("rollOctUpBtn").addEventListener("click", () => {
   const i = ROLL_WINDOWS.indexOf(rollWindowLow);
   rollWindowLow = ROLL_WINDOWS[Math.min(ROLL_WINDOWS.length - 1, i + 1)];
-  renderRoll();
+  renderRoll(); setStatus(rollWindowNotice());
 });
-$("rollPrevBtn").addEventListener("click", () => selectChord(Math.max(0, selBar - 1), 0));
-$("rollNextBtn").addEventListener("click", () =>
-  selectChord(Math.min(curBars.length - 1, selBar + 1), 0));
+$("rollPrevBtn").addEventListener("click", () => {
+  selectChord(Math.max(0, selBar - 1), 0);
+  setStatus(`ピアノロール: ${selBar + 1}小節目を表示しています（全${curBars.length}小節）。`);
+});
+$("rollNextBtn").addEventListener("click", () => {
+  selectChord(Math.min(curBars.length - 1, selBar + 1), 0);
+  setStatus(`ピアノロール: ${selBar + 1}小節目を表示しています（全${curBars.length}小節）。`);
+});
 $("rollClearBarBtn").addEventListener("click", () => {
   if (!melodyInBar(curMelody, selBar).length) return;
   editHistory.push(snapshotForHistory());
@@ -1928,6 +1983,12 @@ $("swingRange").addEventListener("input", (e) => {
   curSwing = normalizeSwing(Number(e.target.value));
   syncFxSwingUi(); saveAutosave();
 });
+$("fxReverb").addEventListener("change", () =>
+  setStatus(sliderNotice("reverb", "リバーブ（部屋の響き）", percentLabel(curFx.reverb))));
+$("fxDelay").addEventListener("change", () =>
+  setStatus(sliderNotice("delay", "ディレイ（やまびこ）", percentLabel(curFx.delay))));
+$("swingRange").addEventListener("change", () =>
+  setStatus(sliderNotice("swing", "スウィング（跳ねるリズム）", percentLabel(curSwing))));
 $("tapBtn").addEventListener("click", () => {
   const now = performance.now();
   if (tapTimes.length && now - tapTimes[tapTimes.length - 1] > 2000) tapTimes = [];
@@ -2036,6 +2097,9 @@ function setStems(newStems) {
       if (stemSolo.has(name)) stemSolo.delete(name);
       else { stemSolo.add(name); stemMuted.delete(name); }
       applyStemGains();
+      setStatus(soloMuteNotice("ステム", STEM_LABELS[name], "solo", stemSolo.has(name),
+        STEM_NAMES.map((n) => ({ label: STEM_LABELS[n], mute: stemMuted.has(n), solo: stemSolo.has(n) })),
+        "元音源（ステム）再生と「いま鳴る組み合わせ」WAV保存に反映"));
     });
     const muteBtn = document.createElement("button");
     muteBtn.type = "button"; muteBtn.className = "stemBtn";
@@ -2047,6 +2111,9 @@ function setStems(newStems) {
       if (stemMuted.has(name)) stemMuted.delete(name);
       else { stemMuted.add(name); stemSolo.delete(name); }
       applyStemGains();
+      setStatus(soloMuteNotice("ステム", STEM_LABELS[name], "mute", stemMuted.has(name),
+        STEM_NAMES.map((n) => ({ label: STEM_LABELS[n], mute: stemMuted.has(n), solo: stemSolo.has(n) })),
+        "元音源（ステム）再生と「いま鳴る組み合わせ」WAV保存に反映"));
     });
     const dlBtn = document.createElement("button");
     dlBtn.type = "button"; dlBtn.className = "stemBtn";
