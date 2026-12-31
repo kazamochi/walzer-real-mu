@@ -187,6 +187,32 @@ function selectNotice(kind, text) {
     return `伴奏WAV: 次に保存する時は曲を${text}繰り返して入れます（末尾に残響用2秒、最大10分）。`;
   return "";
 }
+// 押したのに何が起きたか分からない操作を減らす知らせ文
+function albumNotice(label, count, already) {
+  return already
+    ? `アルバム「${label}」を既に表示しています（${count}曲）。曲をクリックすると読み込みます。`
+    : `アルバム「${label}」の曲一覧を表示しました（${count}曲）。いまの曲はまだ変わっていません。曲をクリックすると読み込みます。`;
+}
+function chordSelectNotice(bar, beat, chord) {
+  return `${bar + 1}小節目 ${beat + 1}拍目の ${chord} を選びました（まだ変わっていません）。直す時は下の「コードを直す」でルート・種類・ベース音を変えてください。`;
+}
+function barSeekNotice(bar, kind, playingNow) {
+  if (kind === "original")
+    return playingNow
+      ? `${bar + 1}小節目へ移動しました（元音源の再生位置を合わせました）。`
+      : `${bar + 1}小節目を選びました。次に「▶ 再生」を押すと、元音源はここから流れます。`;
+  if (kind === "synth")
+    return playingNow
+      ? `${bar + 1}小節目へ移動しました（簡易シンセの再生位置を合わせました）。`
+      : `${bar + 1}小節目を選びました。次に「▶ 再生」を押すと、簡易シンセはここから鳴ります。`;
+  return `${bar + 1}小節目を選びました。いまの再生方法では小節クリックで再生位置は動かないため、再生位置は変わっていません。`;
+}
+function cancelNotice(action) {
+  return `${action}をやめました。いまの内容はそのままです。`;
+}
+function rangeCopyNotice(start, end, melodyCount) {
+  return `${start + 1}〜${end + 1}小節目（${end - start + 1}小節、メロディ${melodyCount}音、セクション・テンポも一緒に）をコピーしました。貼り付けは、その時に選択中の小節の後ろに入ります。`;
+}
 // 曲を変えたら、前の曲の案内（アルバム説明・タップ結果）を残さない
 let tapTimes = [];
 function clearStaleSongNotes() {
@@ -1050,13 +1076,22 @@ chartEl.addEventListener("click", (e) => {
   }
   const chordEl = e.target.closest(".chord");
   if (chordEl) {
-    selectChord(idx, Number(chordEl.dataset.slot) || 0);
+    const slot = Number(chordEl.dataset.slot) || 0;
+    selectChord(idx, slot);
     const panel = $("editPanel");
     if (panel) panel.open = true; // 直す場所を開いておく（画面は動かさない）
+    setStatus(chordSelectNotice(idx,
+      slotBeats(curBars[idx])[slot] ?? slot * 2,
+      curBars[idx][slot] ?? curBars[idx][0]));
     return;
   }
   selectChord(idx, 0);
   const targetPos = idx * secPerBar();
+  const seekKind = playMode === "original" && (stemBuffers || originalAudio)
+    ? "original"
+    : playMode !== "original" && fallbackMode === "synth" && synthPlayer
+      ? "synth" : "none";
+  setStatus(barSeekNotice(idx, seekKind, playing));
   if (playMode === "original" && stemBuffers) {
     stemOffset = Math.max(0, targetPos - originalOffset);
     if (stemPlaying) { stopStemSources(); startStemSources(); }
@@ -1080,9 +1115,13 @@ chartEl.addEventListener("keydown", (e) => {
   const barEl = e.target.closest(".bar");
   const idx = barEls.findIndex((x) => x.bar === barEl);
   if (idx < 0) return;
-  selectChord(idx, Number(chordEl.dataset.slot) || 0);
+  const slot = Number(chordEl.dataset.slot) || 0;
+  selectChord(idx, slot);
   const panel = $("editPanel");
   if (panel) panel.open = true;
+  setStatus(chordSelectNotice(idx,
+    slotBeats(curBars[idx])[slot] ?? slot * 2,
+    curBars[idx][slot] ?? curBars[idx][0]));
   // 再描画でフォーカスが消えるため、同じコードへ戻す
   barEls[idx]?.chords[Number(chordEl.dataset.slot) || 0]?.focus();
 });
@@ -1511,7 +1550,9 @@ function renderDrumGrid() {
   }
 }
 $("drumResetBtn").addEventListener("click", () => {
-  if (!confirm("ドラムパターンを既定に戻しますか？\nいまのパターンは上書きされ、元に戻せません。")) return;
+  if (!confirm("ドラムパターンを既定に戻しますか？\nいまのパターンは上書きされ、元に戻せません。")) {
+    setStatus(cancelNotice("ドラムを既定に戻すこと")); return;
+  }
   curDrumPattern = defaultDrumPattern();
   renderDrumGrid(); saveAutosave();
   setStatus("ドラムパターンを既定に戻しました（キック0/1.75/2.5拍、スネア1/3/3.75拍＝裏打ち、ハット8分）。");
@@ -1548,6 +1589,7 @@ $("rangeCopyBtn").addEventListener("click", () => {
     pasteBtn.title = "コピーした範囲を選択中の小節の後ろに入れます（元に戻すで戻せます）";
     $("rangeInfo").dataset.copied = "1";
     $("rangeInfo").textContent = `${a + 1}〜${b + 1}小節目（${rangeClipboard.length}小節、メロディ${rangeMelodyClipboard.length}音）をコピー済み`;
+    setStatus(rangeCopyNotice(a, b, rangeMelodyClipboard.length));
   } catch (err) { setStatus(`✕ コピーできませんでした: ${err?.message ?? err}`, "error"); }
 });
 $("rangePasteBtn").addEventListener("click", () => {
@@ -1561,9 +1603,12 @@ $("rangeDeleteBtn").addEventListener("click", () => {
     `${a + 1}〜${b + 1}小節目を削除`);
 });
 $("autosaveClearBtn").addEventListener("click", () => {
-  if (!confirm("自動保存を消しますか？\n次に開いた時は、保存していた曲ではなくデフォルト曲から始まります。")) return;
+  if (!confirm("自動保存を消しますか？\n次に開いた時は、保存していた曲ではなくデフォルト曲から始まります。")) {
+    setStatus(cancelNotice("自動保存を消すこと")); return;
+  }
   try { localStorage.removeItem(AUTOSAVE_KEY); } catch {}
   $("autosaveInfo").textContent = "自動保存を消しました（次の編集・取り込みでまた保存されます）";
+  setStatus("自動保存を消しました。いまの曲はそのままで、次の編集・取り込みでまた保存されます。");
 });
 renderMixer();
 renderDrumGrid();
@@ -1685,7 +1730,9 @@ function renderDrumPresets() {
     btn.title = `ドラムパターンを「${p.label}」にします（いまのパターンは上書きされ、元に戻せません）`;
     btn.setAttribute("aria-label", btn.title);
     btn.addEventListener("click", () => {
-      if (!confirm(`ドラムパターンを「${p.label}」にしますか？\nいまのパターンは上書きされ、元に戻せません。`)) return;
+      if (!confirm(`ドラムパターンを「${p.label}」にしますか？\nいまのパターンは上書きされ、元に戻せません。`)) {
+        setStatus(cancelNotice(`ドラムパターンを「${p.label}」にすること`)); return;
+      }
       curDrumPattern = drumPresetPattern(p.id);
       renderDrumGrid(); saveAutosave();
       setStatus(`ドラムパターンを「${p.label}」にしました（前のパターンは上書き。簡易シンセの次の小節から・MIDIに反映。本物エンジン再生には未反映）。`);
@@ -1740,7 +1787,9 @@ function renderProjects() {
     delBtn.title = `プロジェクト「${p.name}」を削除します（元に戻せません）`;
     delBtn.setAttribute("aria-label", delBtn.title);
     delBtn.addEventListener("click", () => {
-      if (!confirm(`プロジェクト「${p.name}」を削除しますか？\n元に戻せません。`)) return;
+      if (!confirm(`プロジェクト「${p.name}」を削除しますか？\n元に戻せません。`)) {
+        setStatus(cancelNotice(`プロジェクト「${p.name}」の削除`)); return;
+      }
       try {
         localStorage.setItem(PROJECTS_KEY,
           serializeProjects(deleteProject(loadProjects(), p.name)));
@@ -2473,7 +2522,14 @@ function renderLibrary() {
     btn.textContent = `${album.label}（${count}曲）`;
     btn.title = `アルバム「${album.label}」の曲一覧を表示します（${count}曲）`;
     btn.setAttribute("aria-label", btn.title);
-    btn.addEventListener("click", () => { curAlbum = album.id; renderLibrary(); });
+    btn.dataset.albumId = album.id;
+    btn.addEventListener("click", () => {
+      const already = curAlbum === album.id;
+      curAlbum = album.id; renderLibrary();
+      setStatus(albumNotice(album.label, count, already));
+      // 一覧を作り直すとフォーカスが消えるため、同じアルバムボタンへ戻す
+      document.querySelector(`[data-album-id="${album.id}"]`)?.focus();
+    });
     btnWrap.appendChild(btn);
   }
   $("albumSub").textContent = ALBUMS.find((a) => a.id === curAlbum)?.sub ?? "";
