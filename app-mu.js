@@ -210,6 +210,32 @@ function barSeekNotice(bar, kind, playingNow) {
 function cancelNotice(action) {
   return `${action}をやめました。いまの内容はそのままです。`;
 }
+function dragNoopNotice(kind) {
+  if (kind === "chordOutside")
+    return "コードの入れ替えをやめました。入れ替え先のコードの上で離してください（いまの進行はそのままです）。";
+  if (kind === "chordSame")
+    return "同じコードの上だったので、入れ替えていません（いまの進行はそのままです）。";
+  return "同じ小節の位置だったので、並べ替えていません（いまの進行はそのままです）。";
+}
+function undoRedoEmptyNotice(which) {
+  return which === "undo"
+    ? "戻せる編集がまだありません（いまの内容はそのままです）。"
+    : "やり直せる編集がありません（いまの内容はそのままです）。";
+}
+function sameValueNotice(what) {
+  return `${what}は既にその値なので、変えていません（履歴にも入れていません）。`;
+}
+function resizeNoopNotice(bar, name, lenSteps) {
+  return `メロディ: ${bar + 1}小節目 ${name} の長さは${lenSteps}ステップのままです（長さは16分・8分・4分・2分のどれかに寄せます）。`;
+}
+function playModeNotice(mode, wasPlaying, originalNameText) {
+  const stopped = wasPlaying ? "（切替のため再生を止めました）" : "";
+  if (mode === "original")
+    return originalNameText
+      ? `元音源モード: ${originalNameText} を流しながらコード進行を追います。「▶ 再生」を押してください。${stopped}`
+      : `元音源モード: まだ元音源がありません。先に音声ファイルを解析してください。${stopped}`;
+  return `伴奏モード: 解析したコード進行を鳴らします。「▶ 再生」を押してください。${stopped}`;
+}
 function rangeCopyNotice(start, end, melodyCount) {
   return `${start + 1}〜${end + 1}小節目（${end - start + 1}小節、メロディ${melodyCount}音、セクション・テンポも一緒に）をコピーしました。貼り付けは、その時に選択中の小節の後ろに入ります。`;
 }
@@ -1019,14 +1045,8 @@ document.querySelectorAll('input[name="playMode"]').forEach((radio) => {
     if (playing) await pauseCurrent();
     playMode = e.target.value;
     playBtn.disabled = false; stopBtn.disabled = true;
-    setStatus(
-      playMode === "original"
-        ? (originalAudio
-            ? `元音源モード: ${originalName} を流しながらコード進行を追います。「▶ 再生」を押してください。`
-            : "元音源モード: まだ元音源がありません。先に音声ファイルを解析してください。")
-        : "伴奏モード: 解析したコード進行を鳴らします。「▶ 再生」を押してください。" +
-            (wasPlaying ? "（切替のため停止しました）" : ""),
-    );
+    setStatus(playModeNotice(playMode, wasPlaying,
+      playMode === "original" && (originalAudio || stemBuffers) ? originalName : ""));
   });
 });
 document.querySelectorAll('input[name="kuiMode"]').forEach((radio) => {
@@ -1174,9 +1194,11 @@ chartEl.addEventListener("drop", (e) => {
     const chordEl = e.target.closest(".chord");
     const from = dragChord;
     dragChord = null;
-    if (!chordEl) return;
+    if (!chordEl) { setStatus(dragNoopNotice("chordOutside")); return; }
     const toSlot = Number(chordEl.dataset.slot) || 0;
-    if (from.bar === to && from.slot === toSlot) return;
+    if (from.bar === to && from.slot === toSlot) {
+      setStatus(dragNoopNotice("chordSame")); return;
+    }
     doEdit({ type: "swapChords", fromBar: from.bar, fromSlot: from.slot, toBar: to, toSlot },
       `${from.bar + 1}小節目のコードと${to + 1}小節目のコードを入れ替え`);
     return;
@@ -1186,6 +1208,7 @@ chartEl.addEventListener("drop", (e) => {
   if (from !== to)
     doEdit({ type: "moveBar", from, to },
       `${from + 1}小節目を${to + 1}小節目の位置へドラッグ移動`);
+  else setStatus(dragNoopNotice("barSame"));
 });
 chartEl.addEventListener("dragend", () => {
   dragBarIdx = null;
@@ -1395,7 +1418,7 @@ async function doUndoRedo(which) {
   const restored = which === "undo"
     ? editHistory.undo(snapshotForHistory())
     : editHistory.redo(snapshotForHistory());
-  if (!restored) return;
+  if (!restored) { setStatus(undoRedoEmptyNotice(which)); return; }
   curBars = restored.bars;
   curKui = restored.kui;
   curMelody = normalizeMelody(restored.melody ?? [], curBars.length);
@@ -1416,7 +1439,9 @@ async function doUndoRedo(which) {
 for (const el of [editRootEl, editQualityEl, editBassEl]) {
   el.addEventListener("change", () => {
     const chord = composeChord(editRootEl.value, editQualityEl.value, editBassEl.value);
-    if (chord === selectedChordName()) return;
+    if (chord === selectedChordName()) {
+      setStatus(sameValueNotice(`${selBar + 1}小節目のコード「${chord}」`)); return;
+    }
     doEdit(
       { type: "setChord", bar: selBar, slot: selSlot, chord },
       `${selBar + 1}小節目を ${chord} に変更`,
@@ -1440,6 +1465,9 @@ $("editMoveRightBtn").addEventListener("click", () => {
 $("sectionSetBtn").addEventListener("click", () => {
   const label = $("sectionInput").value.trim();
   if (!label) { setStatus("✕ セクション名を入れてください（例: Intro / Aメロ / サビ）。", "error"); $("sectionInput").focus(); return; }
+  if (curSections[selBar] === label) {
+    setStatus(sameValueNotice(`${selBar + 1}小節目のセクション名「${label}」`)); return;
+  }
   editHistory.push(snapshotForHistory());
   curSections = setSection(curSections, selBar, label, curBars.length);
   buildChart(); refreshEditUi(); saveAutosave();
@@ -1695,6 +1723,9 @@ $("barTempoSetBtn")?.addEventListener("click", () => {
   }
   const { bpm: v, fixed } = clampBpm($("barTempoInput").value, curBpm);
   if (fixed) $("barTempoInput").value = v;
+  if (!fixed && curTempoMap[selBar] === v) {
+    setStatus(sameValueNotice(`${selBar + 1}小節目のBPM${v}`)); return;
+  }
   try {
     const next = setBarTempo(curTempoMap, selBar, v, curBars.length);
     editHistory.push(snapshotForHistory());
@@ -1933,7 +1964,9 @@ function renderRoll() {
           if (ev.shiftKey) {
             const r = resizeMelodyNote(curMelody, from,
               (hover.bar - cellBar) * 16 + hover.step - step + 1);
-            if (!r.resized) return;
+            if (!r.resized) {
+              setStatus(resizeNoopNotice(cellBar, midiName(midi), r.lenSteps)); return;
+            }
             editHistory.push(snapshotForHistory());
             curMelody = r.melody;
             renderRoll(); refreshEditUi(); saveAutosave();
@@ -2608,6 +2641,7 @@ $("bpmInput").addEventListener("change", () => {
   if (fixed) setStatus(`BPMは40〜240で入れてください。${newBpm}に直しました。`);
   else if (newBpm !== oldBpm)
     setStatus(`BPMを${oldBpm}→${newBpm}にしました（簡易シンセ再生中は小節位置を保って続きます。本物エンジン再生は次の再生から）。`);
+  else setStatus(sameValueNotice(`BPM${newBpm}`));
   // シンセ再生中は小節位置を保ったまま新しいBPMで再開
   if (fallbackMode === "synth" && synthPlayer && playing) {
     const info = synthPlayer.positionInfo();
