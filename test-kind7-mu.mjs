@@ -44,7 +44,7 @@ for (const phrase of [
   "範囲コピー／削除の始まりの小節", "範囲コピー／削除の終わりの小節",
   "A-Bループの始まり（A）の小節", "A-Bループの終わり（B）の小節",
 ]) assert.ok(html.includes(phrase) && app.includes(phrase), phrase);
-assert.ok(app.includes('delete $("rangeInfo")?.dataset.copied')); // 曲切替で古いコピー表示を残さない
+assert.ok(app.includes("clearRangeClipboard();")); // 曲切替で古いコピー表示・範囲コピーを残さない
 
 // 4. つまみの効き先（簡易シンセ/MIDI/本物エンジン未反映をtitleで）
 for (const phrase of [

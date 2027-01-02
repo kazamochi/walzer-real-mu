@@ -239,6 +239,14 @@ function playModeNotice(mode, wasPlaying, originalNameText) {
 function rangeCopyNotice(start, end, melodyCount) {
   return `${start + 1}〜${end + 1}小節目（${end - start + 1}小節、メロディ${melodyCount}音、セクション・テンポも一緒に）をコピーしました。貼り付けは、その時に選択中の小節の後ろに入ります。`;
 }
+// 保存に失敗した時に、保存できたつもりにさせない知らせ文
+function autosaveFailureNotice(reason) {
+  return `⚠ 自動保存できませんでした${reason ? `（${reason}）` : ""}。`
+    + "このまま閉じると次回は復元されません。残したい時は「Walzer形式で保存」か「プロジェクト」へ保存してください。";
+}
+function storageDeleteFailureNotice(what, reason) {
+  return `✕ ${what}を消せませんでした${reason ? `: ${reason}` : ""}（まだ残っています）。`;
+}
 // 曲を変えたら、前の曲の案内（アルバム説明・タップ結果）を残さない
 let tapTimes = [];
 function clearStaleSongNotes() {
@@ -344,6 +352,25 @@ function syncRangeUi() {
     info.textContent = rangeTargetLabel(r.start, r.end);
   }
 }
+// 曲が変わったら、前の曲でコピーした範囲を貼り付けられないようにする。
+// 範囲の小節番号も新しい曲の小節数に収める（入力欄に古い数字を残さない）。
+function clearRangeClipboard() {
+  rangeClipboard = null;
+  rangeMelodyClipboard = [];
+  rangeSectionClipboard = [];
+  rangeTempoClipboard = [];
+  const pasteBtn = $("rangePasteBtn");
+  if (pasteBtn) {
+    pasteBtn.disabled = true;
+    pasteBtn.title = "先に「範囲をコピー」を押してください（曲を変えたので前のコピーは消しました）";
+  }
+  const info = $("rangeInfo");
+  if (info) delete info.dataset.copied;
+  const r = clampBarRange($("rangeStart")?.value, $("rangeEnd")?.value, curBars.length);
+  if ($("rangeStart")) $("rangeStart").value = r.start + 1;
+  if ($("rangeEnd")) $("rangeEnd").value = r.end + 1;
+  syncRangeUi();
+}
 function syncLoopUi() {
   curLoopRange = normalizeLoopRange(curLoopRange, curBars.length);
   const en = $("loopEnabled"), a = $("loopStart"), b = $("loopEnd"), info = $("loopInfo");
@@ -362,7 +389,11 @@ function saveAutosave() {
     localStorage.setItem(AUTOSAVE_KEY, buildAutosave(currentStateForSave()));
     const el = $("autosaveInfo");
     if (el) el.textContent = `自動保存済み（${new Date().toLocaleTimeString("ja-JP")}、${curBars.length}小節/BPM${curBpm}）。次回開いた時に復元します（音声・ステムは含みません）`;
-  } catch { /* 保存不可（容量/プライベートモード等）でも作業は止めない */ }
+  } catch (err) {
+    // 作業は止めないが、保存できたつもりにはさせない
+    const el = $("autosaveInfo");
+    if (el) el.textContent = autosaveFailureNotice(err?.message ?? err);
+  }
 }
 const secPerBar = () => (60 / curBpm) * BEATS_PER_BAR;
 const loopSec = () => secPerBar() * curBars.length;
@@ -1010,6 +1041,10 @@ function syncOriginalAvailability() {
   return has;
 }
 function clearOriginalAudio(keepPlayMode = false) {
+  const hadOffset = originalOffset !== 0;
+  originalOffset = 0; // 前の曲のずれ調整を次の曲へ持ち越さない
+  const offInput = $("offsetInput");
+  if (offInput) offInput.value = 0;
   clearStems();
   $("compareBox").style.display = "none";
   if (originalAudio) originalAudio.pause();
@@ -1018,9 +1053,10 @@ function clearOriginalAudio(keepPlayMode = false) {
   originalPlaying = false;
   $("originalInfo").textContent = "元音源: なし（音声ファイルを解析すると、元の曲を流しながら進行を追えます）";
   if (!keepPlayMode) syncOriginalAvailability();
+  return hadOffset;
 }
 function setOriginalAudio(file, durationSec) {
-  clearOriginalAudio(true); // 入れ替えの途中で伴奏モードへ戻さない
+  const hadOffset = clearOriginalAudio(true); // 入れ替えの途中で伴奏モードへ戻さない
   originalUrl = URL.createObjectURL(file);
   originalAudio = new Audio(originalUrl);
   originalName = file.name;
@@ -1032,7 +1068,8 @@ function setOriginalAudio(file, durationSec) {
     setStatus("■ 元音源の再生が終わりました。「▶ 再生」で最初から流せます。");
   });
   $("originalInfo").textContent =
-    `元音源: ${file.name}（${durationSec.toFixed(1)}秒）。再生モードを「元音源再生」にすると、元の曲に合わせてチャートが進みます。`;
+    `元音源: ${file.name}（${durationSec.toFixed(1)}秒）。再生モードを「元音源再生」にすると、元の曲に合わせてチャートが進みます。`
+    + (hadOffset ? "ずれ調整は前の曲のものだったので0秒に戻しました。" : "");
   syncOriginalAvailability();
 }
 syncOriginalAvailability();
@@ -1503,8 +1540,8 @@ function renderMixer() {
     row.innerHTML = `<span class="tname">${label}</span>
       <label style="margin:0">音量 <input type="range" min="0" max="1.5" step="0.01" value="${t.volume}" data-mix="volume" aria-label="${label}の音量"> <span data-mix="volumeVal">${Math.round(t.volume * 100)}%</span></label>
       <label style="margin:0">パン <input type="range" min="-1" max="1" step="0.01" value="${t.pan}" data-mix="pan" aria-label="${label}のパン（左・中央・右）"> <span data-mix="panVal">${panLabel(t.pan)}</span></label>
-      <button type="button" class="mixerBtn${t.mute ? " muteOn" : ""}" data-mix="mute" aria-pressed="${!!t.mute}" aria-label="${label}をミュート" title="${label}を消します／戻します">ミュート</button>
-      <button type="button" class="mixerBtn${t.solo ? " soloOn" : ""}" data-mix="solo" aria-pressed="${!!t.solo}" aria-label="${label}だけ鳴らす（ソロ）" title="${label}だけ鳴らします／戻します">ソロ</button>`;
+      <button type="button" class="mixerBtn${t.mute ? " muteOn" : ""}" data-mix="mute" data-mix-track="${id}" aria-pressed="${!!t.mute}" aria-label="${label}をミュート" title="${label}を消します／戻します">ミュート</button>
+      <button type="button" class="mixerBtn${t.solo ? " soloOn" : ""}" data-mix="solo" data-mix-track="${id}" aria-pressed="${!!t.solo}" aria-label="${label}だけ鳴らす（ソロ）" title="${label}だけ鳴らします／戻します">ソロ</button>`;
     const volEl = row.querySelector('[data-mix="volume"]');
     const panEl = row.querySelector('[data-mix="pan"]');
     volEl.setAttribute("aria-valuetext", `${Math.round(t.volume * 100)}%`);
@@ -1536,6 +1573,8 @@ function renderMixer() {
       curMixer[id].mute = !curMixer[id].mute;
       if (curMixer[id].mute) curMixer[id].solo = false;
       renderMixer(); saveAutosave();
+      document.querySelector(`[data-mix-track="${id}"][data-mix="mute"]`)
+        ?.focus({ preventScroll: true }); // 作り直しでキーボードの居場所を失わない
       setStatus(soloMuteNotice("ミキサー", label, "mute", curMixer[id].mute,
         mixerItems(), "簡易シンセ再生とMIDIに反映。本物エンジン再生には未反映"));
     });
@@ -1543,6 +1582,8 @@ function renderMixer() {
       curMixer[id].solo = !curMixer[id].solo;
       if (curMixer[id].solo) curMixer[id].mute = false;
       renderMixer(); saveAutosave();
+      document.querySelector(`[data-mix-track="${id}"][data-mix="solo"]`)
+        ?.focus({ preventScroll: true });
       setStatus(soloMuteNotice("ミキサー", label, "solo", curMixer[id].solo,
         mixerItems(), "簡易シンセ再生とMIDIに反映。本物エンジン再生には未反映"));
     });
@@ -1567,9 +1608,12 @@ function renderDrumGrid() {
         + (on === 2 ? "（アクセント）" : on ? "（ON）" : "（OFF）");
       btn.setAttribute("aria-pressed", String(!!on));
       btn.setAttribute("aria-label", btn.title + "。押すとOFF→ON→アクセント→OFF");
+      btn.dataset.drumRow = id; btn.dataset.drumStep = String(step);
       btn.addEventListener("click", () => {
         curDrumPattern = cycleDrumStep(curDrumPattern, id, step);
         renderDrumGrid(); saveAutosave();
+        document.querySelector(`[data-drum-row="${id}"][data-drum-step="${step}"]`)
+          ?.focus({ preventScroll: true });
         const v = curDrumPattern[id][step];
         setStatus(`ドラムパターン: ${label} ${Math.floor(step / 4) + 1}拍目を${v === 2 ? "アクセント（強く鳴る）" : v ? "ON" : "OFF"}にしました（クリックで OFF→ON→アクセント→OFF。簡易シンセの次の小節から・MIDIのベロシティに反映。本物エンジン再生には未反映）。`);
       });
@@ -1634,7 +1678,12 @@ $("autosaveClearBtn").addEventListener("click", () => {
   if (!confirm("自動保存を消しますか？\n次に開いた時は、保存していた曲ではなくデフォルト曲から始まります。")) {
     setStatus(cancelNotice("自動保存を消すこと")); return;
   }
-  try { localStorage.removeItem(AUTOSAVE_KEY); } catch {}
+  try {
+    localStorage.removeItem(AUTOSAVE_KEY);
+  } catch (err) {
+    setStatus(storageDeleteFailureNotice("自動保存", err?.message ?? err), "error");
+    return;
+  }
   $("autosaveInfo").textContent = "自動保存を消しました（次の編集・取り込みでまた保存されます）";
   setStatus("自動保存を消しました。いまの曲はそのままで、次の編集・取り込みでまた保存されます。");
 });
@@ -1667,7 +1716,7 @@ function applySavedState(saved, infoLabel = "復元した曲") {
     radio.checked = radio.value === kuiMode;
   });
   songInfoBase = `${infoLabel}（${saved.bars.length}小節 / BPM${saved.bpm}）`;
-  delete $("rangeInfo")?.dataset.copied;
+  clearRangeClipboard();
   clearStaleSongNotes();
   buildChart(); refreshEditUi(); renderMixer(); renderDrumGrid();
 }
@@ -1824,7 +1873,12 @@ function renderProjects() {
       try {
         localStorage.setItem(PROJECTS_KEY,
           serializeProjects(deleteProject(loadProjects(), p.name)));
-      } catch {}
+      } catch (err) {
+        renderProjects(); // まだ残っていることを一覧でも見せる
+        setStatus(storageDeleteFailureNotice(`プロジェクト「${p.name}」`,
+          err?.message ?? err), "error");
+        return;
+      }
       renderProjects();
       setStatus(`プロジェクト「${p.name}」を削除しました。`);
     });
@@ -1998,6 +2052,9 @@ function renderRoll() {
         isDefaultSong = false;
         if (r.placed) previewNote(midi);
         renderRoll(); refreshEditUi(); saveAutosave();
+        document.querySelector(
+          `[data-bar="${cellBar}"][data-step="${step}"][data-midi="${midi}"]`)
+          ?.focus({ preventScroll: true }); // 作り直しでキーボードの居場所を失わない
         setStatus(r.placed
           ? `メロディ: ${cellBar + 1}小節目 ${midiName(midi)} に置きました（全体${curMelody.length}音）。簡易シンセの次の小節から・MIDIに反映されます（本物エンジン再生には未反映）。`
           : `メロディ: ${cellBar + 1}小節目 ${midiName(midi)} を消しました（全体${curMelody.length}音）。`);
@@ -2522,7 +2579,7 @@ async function setSong(bars, bpm, info, kui = null) {
   syncLoopUi();
   editHistory.clear(); selBar = 0; selSlot = 0; bassEstimateValid = true;
   $("bpmInput").value = bpm;
-  songInfoBase = info; delete $("rangeInfo")?.dataset.copied; syncSongInfo();
+  songInfoBase = info; clearRangeClipboard(); syncSongInfo();
   clearStaleSongNotes();
   curLibrarySongId = null; // ライブラリ以外・再取り込みでは選択表示を外す（ライブラリ側で付け直す）
   for (const b of document.querySelectorAll(".librarySong"))
